@@ -1,0 +1,86 @@
+{
+  "expo": {
+    "name": "Ackord",
+    "slug": "ackord",
+    "scheme": "ackord",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.acknowledgerfirst.ackord",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Ackord uses your camera for video calls and meetings, and to share photos.",
+        "NSMicrophoneUsageDescription": "Ackord uses your microphone for calls and meetings.",
+        "NSPhotoLibraryUsageDescription": "Ackord lets you share photos from your library.",
+        "UIBackgroundModes": [
+          "audio",
+          "voip",
+          "remote-notification"
+        ],
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "Ackord connects to your company's Ackord server on the local network."
+      }
+    },
+    "android": {
+      "package": "com.acknowledgerfirst.ackord",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0F172A"
+      },
+      "permissions": [
+        "CAMERA",
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS",
+        "BLUETOOTH_CONNECT",
+        "POST_NOTIFICATIONS",
+        "READ_MEDIA_IMAGES",
+        "WAKE_LOCK",
+        "FOREGROUND_SERVICE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#4F46E5"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Ackord lets you share photos from your library.",
+          "cameraPermission": "Ackord uses your camera to take photos to share."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF"
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "defaultServer": "https://ackord.acknowledgerfirst.com",
+      "eas": {
+        "projectId": ""
+      }
+    }
+  }
+}

@@ -1,0 +1,195 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { ChevronLeft, ChevronRight, Plus, Video, Copy, Download, CalendarDays, X, Check, HelpCircle } from 'lucide-react'
+import { get, patch, post, fileUrl, getToken, API_BASE } from '../api'
+import { useApp } from '../store'
+import { Avatar, Field, Modal, PeoplePicker, Spinner } from '../components/ui'
+import { localToUtcIso, timeFull, toDateInput, toTimeInput, copyText } from '../util'
+
+const HOUR = 52
+
+function startOfWeek(d) {
+  const x = new Date(d); x.setHours(0, 0, 0, 0)
+  const day = (x.getDay() + 6) % 7
+  x.setDate(x.getDate() - day)
+  return x
+}
+
+export function ScheduleModal({ onClose, onDone, channel, initialStart, initialAttendees = [] }) {
+  const { toast, user } = useApp()
+  const start = initialStart || (() => { const d = new Date(); d.setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0); return d })()
+  const end = new Date(start.getTime() + 30 * 60000)
+  const [f, setF] = useState({ title: '', date: toDateInput(start), start: toTimeInput(start), end: toTimeInput(end), description: '', emails: '' })
+  const [sel, setSel] = useState(initialAttendees)
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    try {
+      const m = await post('/api/meetings', {
+        title: f.title, description: f.description, attendee_ids: sel, channel_id: channel ? channel.id : undefined,
+        start_at: localToUtcIso(f.date, f.start), end_at: localToUtcIso(f.date, f.end),
+        emails: f.emails.split(/[,;\s]+/).filter(Boolean),
+      })
+      toast('Meeting scheduled. Invitations sent.')
+      onDone(m)
+    } catch (e) { toast(e.message, 'error') } finally { setBusy(false) }
+  }
+  return (
+    <Modal title="New meeting" onClose={onClose} width={640}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!f.title.trim() || busy} onClick={save}>{busy ? 'Sending…' : 'Send invite'}</button></>}>
+      <div className="stack">
+        <Field label="Title"><input autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="e.g. Weekly sync" /></Field>
+        <div className="grid3">
+          <Field label="Date"><input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
+          <Field label="Starts"><input type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} /></Field>
+          <Field label="Ends"><input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></Field>
+        </div>
+        {channel && <div className="info-box">This meeting will be posted in <b>{channel.team.name} › {channel.name}</b>. Everyone in the channel can join.</div>}
+        <Field label="Invite people"><PeoplePicker selected={sel} onChange={setSel} exclude={[user.id]} placeholder="Add people from your organisation" /></Field>
+        <Field label="Invite guests by email (optional)" hint="Separate with commas. Guests join from the link without an account.">
+          <input value={f.emails} onChange={(e) => setF({ ...f, emails: e.target.value })} placeholder="client@company.com" />
+        </Field>
+        <Field label="Details (optional)"><textarea rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Agenda, notes…" /></Field>
+      </div>
+    </Modal>
+  )
+}
+
+export function MeetingDetails({ id, onClose, onChanged }) {
+  const { user, toast } = useApp()
+  const nav = useNavigate()
+  const [m, setM] = useState(null)
+  useEffect(() => { get(`/api/meetings/${id}`).then(setM).catch((e) => { toast(e.message, 'error'); onClose() }) }, [id, toast, onClose])
+  if (!m) return <Modal title="Meeting" onClose={onClose}><Spinner /></Modal>
+  const respond = async (response) => { setM(await post(`/api/meetings/${id}/respond`, { response })); onChanged && onChanged() }
+  const cancel = async () => { if (!window.confirm('Cancel this meeting for everyone?')) return; await patch(`/api/meetings/${id}`, { cancelled: true }); onChanged && onChanged(); onClose() }
+  const organiser = m.organizer.id === user.id
+  return (
+    <Modal title={m.title} onClose={onClose} width={560}
+      footer={<>
+        {organiser && <button className="btn danger-outline" onClick={cancel}>Cancel meeting</button>}
+        <span className="grow" />
+        <button className="btn primary" onClick={() => nav(`/app/meet/${m.id}?video=1`)}><Video size={16} /> Join</button>
+      </>}>
+      <div className="stack">
+        <div className="row gap"><CalendarDays size={18} className="muted" /><span>{timeFull(m.start_at)} – {new Date(m.end_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></div>
+        {m.channel && <div className="muted">Channel meeting in {m.channel.team} › {m.channel.name}</div>}
+        <div className="row gap-sm">
+          <button className="btn sm" onClick={() => { copyText(m.join_url).then((ok) => toast(ok ? 'Meeting link copied.' : 'Couldn\u2019t copy automatically \u2014 select the text and press Ctrl+C.', ok ? 'info' : 'error')) }}><Copy size={14} /> Copy link</button>
+          <a className="btn sm" href={`${API_BASE}/api/meetings/${m.id}/ics?t=${encodeURIComponent(getToken())}`}><Download size={14} /> Add to Outlook / Google</a>
+        </div>
+        {!organiser && m.my_response !== null && (
+          <div className="rsvp">
+            <span className="muted">Your response:</span>
+            {[['accepted', 'Accept', Check], ['tentative', 'Tentative', HelpCircle], ['declined', 'Decline', X]].map(([v, l, I]) => (
+              <button key={v} className={`btn sm ${m.my_response === v ? 'primary' : ''}`} onClick={() => respond(v)}><I size={14} /> {l}</button>
+            ))}
+          </div>
+        )}
+        {m.description && <div className="desc">{m.description}</div>}
+        <div>
+          <h4>People ({m.attendees.length})</h4>
+          <div className="table-list">
+            {m.attendees.map((a, i) => (
+              <div key={a.id || a.email || i} className="table-row">
+                <Avatar user={a} size={28} /><span className="grow">{a.name}{a.id === m.organizer.id && <small className="muted"> · Organiser</small>}</span>
+                <span className={`tag r-${a.response}`}>{{ accepted: 'Accepted', tentative: 'Tentative', declined: 'Declined', none: 'No response' }[a.response]}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+export default function Calendar() {
+  const { on } = useApp()
+  const [params, setParams] = useSearchParams()
+  const [week, setWeek] = useState(() => startOfWeek(new Date()))
+  const [items, setItems] = useState(null)
+  const [newOpen, setNewOpen] = useState(null)
+  const detail = params.get('m')
+  const gridRef = useRef(null)
+  const days = [...Array(7)].map((_, i) => { const d = new Date(week); d.setDate(d.getDate() + i); return d })
+  const mobile = window.innerWidth < 760
+
+  const load = useCallback(() => {
+    const to = new Date(week); to.setDate(to.getDate() + 7)
+    get(`/api/meetings?from=${week.toISOString().replace('Z', '')}&to=${to.toISOString().replace('Z', '')}`).then(setItems).catch(() => setItems([]))
+  }, [week])
+  useEffect(() => { load() }, [load])
+  useEffect(() => on('meetings:changed', load), [on, load])
+  useLayoutEffect(() => { if (gridRef.current) gridRef.current.scrollTop = HOUR * 7.5 }, [items === null])
+
+  const title = `${days[0].toLocaleDateString([], { day: 'numeric', month: 'short' })} – ${days[6].toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}`
+  const shift = (n) => setWeek((w) => { const x = new Date(w); x.setDate(x.getDate() + n * 7); return x })
+  const today = new Date().toDateString()
+
+  return (
+    <div className="page calendar">
+      <div className="page-head">
+        <div className="row gap">
+          <h2>Calendar</h2>
+          <button className="btn sm" onClick={() => setWeek(startOfWeek(new Date()))}>Today</button>
+          <button className="icon-btn" onClick={() => shift(-1)} aria-label="Previous week"><ChevronLeft size={18} /></button>
+          <button className="icon-btn" onClick={() => shift(1)} aria-label="Next week"><ChevronRight size={18} /></button>
+          <span className="muted">{title}</span>
+        </div>
+        <button className="btn primary" onClick={() => setNewOpen({})}><Plus size={16} /> New meeting</button>
+      </div>
+      {items === null ? <Spinner /> : mobile ? (
+        <div className="agenda">
+          {days.map((d) => {
+            const list = items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString())
+            return (
+              <div key={d} className="agenda-day">
+                <h4 className={d.toDateString() === today ? 'brand-text' : ''}>{d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' })}</h4>
+                {list.length === 0 ? <small className="muted">No meetings</small> : list.map((m) => (
+                  <button key={m.id} className="agenda-item" onClick={() => setParams({ m: m.id })}>
+                    <b>{m.title}</b><small>{new Date(m.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
+                  </button>
+                ))}
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="week">
+          <div className="week-head">
+            <div className="gutter" />
+            {days.map((d) => (
+              <div key={d} className={`day-head ${d.toDateString() === today ? 'today' : ''}`}>
+                <b>{d.getDate()}</b><span>{d.toLocaleDateString([], { weekday: 'short' })}</span>
+              </div>
+            ))}
+          </div>
+          <div className="week-grid" ref={gridRef}>
+            <div className="gutter">{[...Array(24)].map((_, h) => <div key={h} className="hour-label" style={{ height: HOUR }}>{h === 0 ? '' : new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' })}</div>)}</div>
+            {days.map((d) => (
+              <div key={d} className="day-col" style={{ height: HOUR * 24 }}
+                onDoubleClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); const h = Math.floor((e.clientY - r.top) / HOUR * 2) / 2; const s = new Date(d); s.setHours(Math.floor(h), (h % 1) * 60); setNewOpen({ start: s }) }}>
+                {[...Array(24)].map((_, h) => <div key={h} className="hour-line" style={{ top: h * HOUR }} />)}
+                {items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString()).map((m) => {
+                  const s = new Date(m.start_at), e = new Date(m.end_at)
+                  const top = (s.getHours() + s.getMinutes() / 60) * HOUR
+                  const h = Math.max(22, ((e - s) / 3600000) * HOUR - 2)
+                  return (
+                    <button key={m.id} className={`event r-${m.my_response}`} style={{ top, height: h }} onClick={() => setParams({ m: m.id })}>
+                      <b>{m.title}</b><small>{s.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
+                    </button>
+                  )
+                })}
+                {d.toDateString() === today && <div className="now-line" style={{ top: (new Date().getHours() + new Date().getMinutes() / 60) * HOUR }} />}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {newOpen && <ScheduleModal initialStart={newOpen.start} onClose={() => setNewOpen(null)} onDone={() => { setNewOpen(null); load() }} />}
+      {detail && <MeetingDetails id={detail} onClose={() => setParams({})} onChanged={load} />}
+    </div>
+  )
+}
+
+export { fileUrl }

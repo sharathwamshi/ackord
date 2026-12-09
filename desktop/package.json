@@ -1,0 +1,88 @@
+{
+  "name": "ackord-desktop",
+  "productName": "Ackord",
+  "version": "1.0.0",
+  "description": "Ackord by AcknowledgerFirst \u2014 desktop app",
+  "author": "AcknowledgerFirst",
+  "main": "main.js",
+  "ackordServer": "https://ackord.acknowledgerfirst.com",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.acknowledgerfirst.ackord",
+    "productName": "Ackord",
+    "copyright": "\u00a9 AcknowledgerFirst",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "setup.html",
+      "build/tray.png",
+      "build/tray@2x.png",
+      "build/icon.png",
+      "build/logo-mark.png"
+    ],
+    "protocols": [
+      {
+        "name": "Ackord",
+        "schemes": [
+          "ackord"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Ackord"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.business",
+      "icon": "build/icon.png",
+      "hardenedRuntime": true,
+      "extendInfo": {
+        "NSCameraUsageDescription": "Ackord uses your camera for video calls and meetings.",
+        "NSMicrophoneUsageDescription": "Ackord uses your microphone for calls and meetings."
+      }
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "icon": "build/icon.png",
+      "maintainer": "AcknowledgerFirst"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://ackord.acknowledgerfirst.com/downloads/desktop"
+      }
+    ]
+  }
+}
