@@ -8,7 +8,13 @@
 #  Usage (from the unzipped ackord folder):
 #      sudo bash deploy/install.sh admin@acknowledgerfirst.com
 #
+#  Uses YOUR existing MySQL: create the database + user first (see README, section 1),
+#  then the installer asks for the database name, user and password — or pass them:
+#      sudo DB_NAME=ackord DB_USER=ackord DB_PASS='...' bash deploy/install.sh you@...
+#  It never needs or changes the MySQL root account.
+#
 #  Safe to run again: existing passwords, the database and uploaded files are kept.
+#  Safe on a shared server: other nginx sites, apps, ports and firewall rules are left alone.
 # =====================================================================================
 set -euo pipefail
 
@@ -32,9 +38,20 @@ fi
 say "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y nginx mysql-server redis-server python3 python3-venv python3-pip \
+apt-get install -y nginx redis-server python3 python3-venv python3-pip \
   certbot python3-certbot-nginx ufw curl rsync openssl ca-certificates
-systemctl enable --now mysql redis-server nginx
+systemctl enable --now redis-server nginx
+# MySQL is already on this server; only add the command-line client if it's missing
+command -v mysql >/dev/null || apt-get install -y mysql-client
+
+# ---------------------------------------------------------------- app port (avoid clashing with other apps)
+port_owner() { ss -ltnpH "sport = :$1" 2>/dev/null; }
+EXISTING_PORT=$(grep -oP '127\.0\.0\.1:\K[0-9]+' /etc/systemd/system/ackord.service 2>/dev/null || true)
+APP_PORT="${APP_PORT:-${EXISTING_PORT:-5000}}"
+if [ -z "$EXISTING_PORT" ] || [ "$APP_PORT" != "$EXISTING_PORT" ]; then
+  while [ -n "$(port_owner "$APP_PORT")" ]; do APP_PORT=$((APP_PORT + 1)); done
+fi
+say "Ackord will run on 127.0.0.1:$APP_PORT (behind nginx)"
 
 # ---------------------------------------------------------------- app user + files
 say "Copying Ackord to $APP_DIR"
@@ -50,15 +67,66 @@ say "Installing Python packages"
 "$APP_DIR/venv/bin/pip" install --upgrade pip -q
 "$APP_DIR/venv/bin/pip" install -r "$APP_DIR/backend/requirements.txt" -q
 
-# ---------------------------------------------------------------- secrets (created once, then reused)
+# ---------------------------------------------------------------- database credentials (your existing MySQL)
+say "Connecting to your MySQL database"
+command -v mysql >/dev/null || { echo "MySQL client not found."; exit 1; }
 ENV_FILE="$APP_DIR/backend/.env"
+read_env_db() {  # prints name, user, password from an existing .env DATABASE_URL
+  python3 - "$ENV_FILE" <<'PY'
+import sys, re, urllib.parse
+for line in open(sys.argv[1]):
+    m = re.match(r'^DATABASE_URL=mysql\+pymysql://([^:]+):([^@]*)@[^/]+/([^?\s]+)', line.strip())
+    if m:
+        print(urllib.parse.unquote(m.group(3)), urllib.parse.unquote(m.group(1)), urllib.parse.unquote(m.group(2)), sep='\n')
+PY
+}
+db_ok() {  # $1 name $2 user $3 pass
+  local cnf; cnf=$(mktemp); chmod 600 "$cnf"
+  printf '[client]\nuser="%s"\npassword="%s"\nhost=localhost\n' "$2" "${3//\"/\\\"}" > "$cnf"
+  mysql --defaults-extra-file="$cnf" -e "SELECT 1" "$1" >/dev/null 2>&1; local rc=$?; rm -f "$cnf"; return $rc
+}
+if [ -z "${DB_USER:-}" ] && [ -f "$ENV_FILE" ]; then
+  mapfile -t _db < <(read_env_db)
+  if [ "${#_db[@]}" -eq 3 ] && db_ok "${_db[0]}" "${_db[1]}" "${_db[2]}"; then
+    DB_NAME=${_db[0]}; DB_USER=${_db[1]}; DB_PASS=${_db[2]}
+    echo "Using the database saved in $ENV_FILE ($DB_USER@$DB_NAME)."
+  fi
+fi
+DB_NAME="${DB_NAME:-}"
+until [ -n "${DB_USER:-}" ] && db_ok "${DB_NAME:-ackord}" "$DB_USER" "${DB_PASS:-}"; do
+  [ -n "${DB_USER:-}" ] && echo "Could not sign in to MySQL as '$DB_USER' on database '${DB_NAME:-ackord}'. Please re-enter."
+  read -rp  "MySQL database name [ackord]: " DB_NAME; DB_NAME=${DB_NAME:-ackord}
+  read -rp  "MySQL user [ackord]: " DB_USER; DB_USER=${DB_USER:-ackord}
+  read -rsp "MySQL password for $DB_USER: " DB_PASS; echo
+done
+DB_NAME=${DB_NAME:-ackord}
+echo "MySQL connection works ($DB_USER@localhost / $DB_NAME)."
+DB_URL=$(python3 -c 'import sys,urllib.parse as u; print("mysql+pymysql://%s:%s@localhost:3306/%s?charset=utf8mb4" % (u.quote(sys.argv[1],safe=""), u.quote(sys.argv[2],safe=""), sys.argv[3]))' "$DB_USER" "$DB_PASS" "$DB_NAME")
+
+# login file for the app's DB user — used by update.sh and backup.sh
+mkdir -p /etc/ackord
+printf '[client]\nuser="%s"\npassword="%s"\nhost=localhost\n' "$DB_USER" "${DB_PASS//\"/\\\"}" > /etc/ackord/mysql.cnf
+chmod 600 /etc/ackord/mysql.cnf
+echo "$DB_NAME" > /etc/ackord/dbname
+
+say "Creating the Ackord tables in $DB_NAME"
+# CREATE TABLE IF NOT EXISTS only — never drops or changes existing data
+sed -e '/^CREATE DATABASE/d' -e '/^USE /d' "$APP_DIR/backend/ackord_schema.sql" | mysql --defaults-extra-file=/etc/ackord/mysql.cnf "$DB_NAME"
+echo "Tables: $(mysql --defaults-extra-file=/etc/ackord/mysql.cnf -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DB_NAME'")"
+
+# ---------------------------------------------------------------- secrets (created once, then reused)
 if [ -f "$ENV_FILE" ]; then
-  say "Keeping existing settings in $ENV_FILE"
-  DB_PASS=$(grep -oP '^DATABASE_URL=mysql\+pymysql://ackord:\K[^@]+' "$ENV_FILE")
+  say "Keeping existing settings in $ENV_FILE (database line updated)"
+  python3 - "$ENV_FILE" "$DB_URL" <<'PY'
+import sys
+p, url = sys.argv[1], sys.argv[2]
+lines = open(p).read().splitlines()
+lines = [("DATABASE_URL=" + url) if l.startswith("DATABASE_URL=") else l for l in lines]
+open(p, "w").write("\n".join(lines) + "\n")
+PY
   LK_KEY=$(grep -oP '^LIVEKIT_API_KEY=\K.*' "$ENV_FILE")
   LK_SECRET=$(grep -oP '^LIVEKIT_API_SECRET=\K.*' "$ENV_FILE")
 else
-  DB_PASS=$(openssl rand -hex 16)
   LK_KEY="ackord$(openssl rand -hex 3)"
   LK_SECRET=$(openssl rand -hex 32)
   SECRET=$(openssl rand -hex 32)
@@ -66,7 +134,7 @@ else
   cat > "$ENV_FILE" <<EOF
 # Ackord server settings — created by install.sh
 SECRET_KEY=$SECRET
-DATABASE_URL=mysql+pymysql://ackord:$DB_PASS@localhost:3306/ackord?charset=utf8mb4
+DATABASE_URL=$DB_URL
 REDIS_URL=redis://localhost:6379/0
 PUBLIC_WEB_URL=https://$DOMAIN
 CORS_ORIGINS=https://$DOMAIN
@@ -91,18 +159,6 @@ SMTP_FROM=Ackord <no-reply@acknowledgerfirst.com>
 EOF
 fi
 chmod 640 "$ENV_FILE"
-
-# ---------------------------------------------------------------- database
-say "Setting up the MySQL database"
-mysql <<EOF
-CREATE DATABASE IF NOT EXISTS ackord CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS 'ackord'@'localhost' IDENTIFIED BY '$DB_PASS';
-ALTER USER 'ackord'@'localhost' IDENTIFIED BY '$DB_PASS';
-GRANT ALL PRIVILEGES ON ackord.* TO 'ackord'@'localhost';
-FLUSH PRIVILEGES;
-EOF
-# CREATE TABLE IF NOT EXISTS only — never drops or changes existing data
-mysql < "$APP_DIR/backend/ackord_schema.sql"
 
 # ---------------------------------------------------------------- LiveKit (meetings + calls)
 say "Installing the meeting server (LiveKit)"
@@ -147,8 +203,8 @@ say "Creating the Ackord service"
 cat > /etc/systemd/system/ackord.service <<EOF
 [Unit]
 Description=Ackord by AcknowledgerFirst (API + real-time + web app)
-After=network.target mysql.service redis-server.service
-Wants=mysql.service redis-server.service
+After=network.target mysql.service mariadb.service redis-server.service
+Wants=redis-server.service
 
 [Service]
 User=ackord
@@ -156,7 +212,7 @@ Group=ackord
 WorkingDirectory=$APP_DIR/backend
 Environment=WEB_DIST=$APP_DIR/web/dist
 Environment=PYTHONUNBUFFERED=1
-ExecStart=$APP_DIR/venv/bin/gunicorn -w 1 --threads 200 -b 127.0.0.1:5000 --timeout 120 --access-logfile - run:app
+ExecStart=$APP_DIR/venv/bin/gunicorn -w 1 --threads 200 -b 127.0.0.1:$APP_PORT --timeout 120 --access-logfile - run:app
 Restart=always
 RestartSec=3
 
@@ -171,11 +227,10 @@ systemctl restart livekit ackord
 
 # ---------------------------------------------------------------- nginx
 say "Configuring nginx for $DOMAIN"
-sed "s/ackord\.acknowledgerfirst\.com/$DOMAIN/g" "$APP_DIR/deploy/nginx-ackord.conf" > /etc/nginx/sites-available/ackord
+sed -e "s/ackord\.acknowledgerfirst\.com/$DOMAIN/g" -e "s/127\.0\.0\.1:5000/127.0.0.1:$APP_PORT/" "$APP_DIR/deploy/nginx-ackord.conf" > /etc/nginx/sites-available/ackord
 # servers without IPv6 can't listen on [::] — drop that line there
 [ -f /proc/net/if_inet6 ] || sed -i '/listen \[::\]/d' /etc/nginx/sites-available/ackord
 ln -sf /etc/nginx/sites-available/ackord /etc/nginx/sites-enabled/ackord
-rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl reload nginx
 
@@ -185,8 +240,12 @@ ufw allow OpenSSH >/dev/null
 ufw allow 'Nginx Full' >/dev/null
 ufw allow 7881/tcp >/dev/null
 ufw allow 50000:60000/udp >/dev/null
-ufw --force enable >/dev/null
-ufw status | sed -n '1,20p'
+if ufw status | grep -q "Status: active"; then
+  echo "Firewall rules added (80, 443, 7881/tcp, 50000-60000/udp)."
+else
+  echo "Rules added, but the Ubuntu firewall (ufw) is off, so it was left off to avoid blocking your other apps."
+  echo "Make sure the same ports are open in your hosting panel's firewall."
+fi
 
 # ---------------------------------------------------------------- HTTPS
 say "Getting the HTTPS certificate for $DOMAIN"
@@ -207,7 +266,7 @@ echo "0 2 * * * root $APP_DIR/deploy/backup.sh >> /var/log/ackord-backup.log 2>&
 
 # ---------------------------------------------------------------- check
 sleep 2
-if curl -fsS http://127.0.0.1:5000/api/health >/dev/null; then OK="running"; else OK="NOT responding — see: journalctl -u ackord -n 50"; fi
+if curl -fsS http://127.0.0.1:$APP_PORT/api/health >/dev/null; then OK="running"; else OK="NOT responding — see: journalctl -u ackord -n 50"; fi
 say "Done"
 cat <<EOF
 

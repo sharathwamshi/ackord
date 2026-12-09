@@ -26,21 +26,28 @@ Production address: **https://ackord.acknowledgerfirst.com**
    ssh ubuntu@<server-ip>
    sudo apt install -y unzip && unzip Ackord.zip && cd ackord
    ```
-4. **Install:**
+4. **Create the database and user** in your existing MySQL (`sudo mysql -u root -p`), using a password from `openssl rand -hex 16`:
+   ```sql
+   CREATE DATABASE IF NOT EXISTS ackord CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE USER IF NOT EXISTS 'ackord'@'localhost' IDENTIFIED BY 'PASTE-PASSWORD-HERE';
+   GRANT ALL PRIVILEGES ON ackord.* TO 'ackord'@'localhost';
+   FLUSH PRIVILEGES;
+   ```
+5. **Install:**
    ```
    sudo bash deploy/install.sh admin@acknowledgerfirst.com
    ```
-   The email is only for HTTPS certificate notices. The script installs nginx, MySQL 8, Redis, Python, the meeting server and the HTTPS certificate, creates the database, generates all passwords, and starts everything as system services. Takes 5–10 minutes.
-5. Open **https://ackord.acknowledgerfirst.com** → **Create your organisation**. You become the admin.
+   It asks for the database name, user and password from step 4, checks them, and creates the tables. It also installs nginx, Redis, Python, the meeting server and the HTTPS certificate, and starts everything as system services. It never touches the MySQL root account, other nginx sites or other apps. Takes 5–10 minutes.
+6. Open **https://ackord.acknowledgerfirst.com** → **Create your organisation**. You become the admin.
 
 ### How it runs
 
 | Part | Where |
 | --- | --- |
 | nginx (HTTPS, port 443) | `/etc/nginx/sites-available/ackord` — routes `/` and `/socket.io/` to Ackord, `/livekit/` to the meeting server |
-| Ackord (Gunicorn, 127.0.0.1:5000) | service `ackord`, code in `/opt/ackord`, settings in `/opt/ackord/backend/.env` |
+| Ackord (Gunicorn, 127.0.0.1:5000 or the next free port) | service `ackord`, code in `/opt/ackord`, settings in `/opt/ackord/backend/.env` |
 | Meeting server (LiveKit) | service `livekit`, settings in `/etc/livekit.yaml` |
-| Database | MySQL database `ackord`, user `ackord` |
+| Database | your MySQL database (default `ackord`); app login saved in `/etc/ackord/mysql.cnf` |
 | Uploaded files | `/var/lib/ackord/uploads` |
 | Backups | `/var/backups/ackord`, daily at 02:00, kept 30 days |
 

@@ -19,10 +19,11 @@ chmod +x "$APP_DIR/deploy/"*.sh
 
 echo "==> Updating Python packages and database tables"
 "$APP_DIR/venv/bin/pip" install -r "$APP_DIR/backend/requirements.txt" -q
-mysql < "$APP_DIR/backend/ackord_schema.sql"
+sed -e '/^CREATE DATABASE/d' -e '/^USE /d' "$APP_DIR/backend/ackord_schema.sql" | mysql --defaults-extra-file=/etc/ackord/mysql.cnf "$(cat /etc/ackord/dbname)"
 chown -R ackord:ackord "$APP_DIR"
 
 echo "==> Restarting"
 systemctl restart ackord
 sleep 2
-curl -fsS http://127.0.0.1:5000/api/health >/dev/null && echo "Ackord is running." || echo "Ackord did not start — see: journalctl -u ackord -n 50"
+PORT=$(grep -oP '127\.0\.0\.1:\K[0-9]+' /etc/systemd/system/ackord.service)
+curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null && echo "Ackord is running." || echo "Ackord did not start — see: journalctl -u ackord -n 50"
