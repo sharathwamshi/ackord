@@ -227,10 +227,32 @@ systemctl restart livekit ackord
 
 # ---------------------------------------------------------------- nginx
 say "Configuring nginx for $DOMAIN"
-sed -e "s/ackord\.acknowledgerfirst\.com/$DOMAIN/g" -e "s/127\.0\.0\.1:5000/127.0.0.1:$APP_PORT/" "$APP_DIR/deploy/nginx-ackord.conf" > /etc/nginx/sites-available/ackord
-# servers without IPv6 can't listen on [::] — drop that line there
-[ -f /proc/net/if_inet6 ] || sed -i '/listen \[::\]/d' /etc/nginx/sites-available/ackord
-ln -sf /etc/nginx/sites-available/ackord /etc/nginx/sites-enabled/ackord
+SITE=/etc/nginx/sites-available/ackord
+CERT="/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
+write_full_site() {
+  sed -e "s/ackord\.acknowledgerfirst\.com/$DOMAIN/g" -e "s/127\.0\.0\.1:5000/127.0.0.1:$APP_PORT/" "$APP_DIR/deploy/nginx-ackord.conf" > "$SITE"
+  [ -f /proc/net/if_inet6 ] || sed -i '/listen \[::\]/d' "$SITE"
+}
+write_http_site() {   # temporary site used only until the certificate exists
+  cat > "$SITE" <<SITEEOF
+upstream ackord_app { server 127.0.0.1:$APP_PORT; keepalive 32; }
+server {
+    listen 80;
+    server_name $DOMAIN;
+    client_max_body_size 250m;
+    location /socket.io/ {
+        proxy_pass http://ackord_app; proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade; proxy_set_header Connection "upgrade";
+        proxy_set_header Host \$host; proxy_read_timeout 86400s;
+    }
+    location / { proxy_pass http://ackord_app; proxy_set_header Host \$host; proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for; }
+}
+SITEEOF
+}
+if [ -f "$CERT" ]; then write_full_site; else write_http_site; fi
+# enabled as *.conf: CloudPanel and similar panels only load sites-enabled/*.conf
+rm -f /etc/nginx/sites-enabled/ackord
+ln -sf "$SITE" /etc/nginx/sites-enabled/ackord.conf
 nginx -t
 systemctl reload nginx
 
@@ -248,15 +270,19 @@ else
 fi
 
 # ---------------------------------------------------------------- HTTPS
-say "Getting the HTTPS certificate for $DOMAIN"
-if [ -d "/etc/letsencrypt/live/$DOMAIN" ]; then
-  certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" --redirect --reinstall >/dev/null || true
-  echo "Certificate already present (renews automatically)."
-elif certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" --redirect; then
-  echo "HTTPS is on. Certificates renew automatically."
+# "certonly": certbot only fetches/renews the certificate and NEVER edits nginx files
+# (editing is what breaks shared/CloudPanel servers). Our site file has its own HTTPS block.
+say "HTTPS certificate for $DOMAIN"
+if [ -f "$CERT" ]; then
+  echo "Using the existing certificate (renews automatically)."
+elif certbot certonly --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" \
+       --deploy-hook "systemctl reload nginx"; then
+  write_full_site
+  nginx -t && systemctl reload nginx
+  echo "HTTPS is on. The certificate renews automatically."
 else
-  warn "Could not get a certificate. Check that the DNS A record for $DOMAIN points to this server,"
-  warn "then run:  sudo certbot --nginx -d $DOMAIN --redirect"
+  warn "Could not get a certificate. Check that the DNS A record for $DOMAIN points to this server, then run this installer again."
+  warn "Ackord is reachable over plain http://$DOMAIN until then."
 fi
 
 # ---------------------------------------------------------------- backups
@@ -266,14 +292,14 @@ echo "0 2 * * * root $APP_DIR/deploy/backup.sh >> /var/log/ackord-backup.log 2>&
 
 # ---------------------------------------------------------------- check
 sleep 2
-if curl -fsS http://127.0.0.1:$APP_PORT/api/health >/dev/null; then OK="running"; else OK="NOT responding — see: journalctl -u ackord -n 50"; fi
+if curl -fsS http://127.0.0.1:$APP_PORT/api/health >/dev/null; then OK="running"; else OK="NOT responding — see: journalctl -u ackord -n 50 --no-pager"; fi
 say "Done"
 cat <<EOF
 
   Ackord is $OK.
   Open:          https://$DOMAIN   → click "Create your organisation" (you become the admin)
   Settings:      $ENV_FILE   (then: sudo systemctl restart ackord)
-  Logs:          journalctl -u ackord -f      journalctl -u livekit -f
+  Logs:          journalctl -u ackord -n 50 --no-pager   (and: -u livekit)
   Backups:       /var/backups/ackord   (daily at 02:00)
   Update later:  sudo bash $APP_DIR/deploy/update.sh /path/to/new/ackord
 
