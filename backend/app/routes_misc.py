@@ -35,6 +35,14 @@ def notifications_read():
     return jsonify({"ok": True})
 
 
+@bp.delete("/notifications")
+@auth_required
+def notifications_clear():
+    Notification.query.filter_by(user_id=g.user.id).delete(synchronize_session=False)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
 @bp.get("/badges")
 @auth_required
 def badges():
