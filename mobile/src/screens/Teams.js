@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, FlatList, Pressable, RefreshControl, SectionList, Text, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { get, post } from '../api'
@@ -63,6 +63,7 @@ export function Channel({ route, navigation }) {
   const { on, markRead } = useApp()
   const [msgs, setMsgs] = useState(null)
   const [composer, setComposer] = useState(false)
+  const listRef = useRef(null)
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: () => <View><Text style={s.sub}>{route.params.team}</Text><Text style={[s.title, { fontSize: 16 }]}>{route.params.title}</Text></View>,
@@ -93,9 +94,10 @@ export function Channel({ route, navigation }) {
   if (msgs === null) return <Loading />
   return (
     <Screen>
-      <FlatList data={[...msgs].reverse()} inverted keyExtractor={(m) => String(m.id)} contentContainerStyle={{ paddingVertical: 10 }}
+      <FlatList ref={listRef} data={msgs} keyExtractor={(m) => String(m.id)} contentContainerStyle={{ paddingVertical: 10 }}
         renderItem={({ item }) => <Thread m={item} navigation={navigation} channelId={id} />}
-        ListEmptyComponent={<View style={{ transform: [{ scaleY: -1 }] }}><Empty title={`Welcome to ${route.params.title}`} text="Start a conversation with your team." /></View>} />
+        ListEmptyComponent={<Empty title={`Welcome to ${route.params.title}`} text="Start a conversation with your team." />}
+        onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })} />
       {composer ? <Composer target={{ channel_id: id }} placeholder="Start a new conversation" onSent={() => setComposer(false)} />
         : <View style={{ padding: 10, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: C.line }}>
           <Pressable onPress={() => setComposer(true)} style={{ backgroundColor: C.brand, borderRadius: 10, padding: 12, alignItems: 'center' }}><Text style={{ color: '#fff', fontWeight: '600' }}>New conversation</Text></Pressable>

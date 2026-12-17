@@ -34,6 +34,19 @@ class Tenant(db.Model):
         }
 
 
+class SmtpConfiguration(db.Model):
+    __tablename__ = "smtp_configurations"
+    tenant_id = db.Column(db.Integer, db.ForeignKey("tenants.id"), primary_key=True)
+    host = db.Column(db.String(255), nullable=False)
+    port = db.Column(db.Integer, nullable=False, default=587)
+    username = db.Column(db.String(255))
+    password_encrypted = db.Column(db.Text)
+    from_address = db.Column(db.String(255), nullable=False)
+    security = db.Column(db.String(12), nullable=False, default="starttls")
+    created_at = db.Column(db.DateTime, default=now)
+    updated_at = db.Column(db.DateTime, default=now, onupdate=now)
+
+
 class User(db.Model):
     __tablename__ = "users"
     id = db.Column(db.Integer, primary_key=True)
