@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Paperclip, Send, Smile, AtSign, Bookmark, Pencil, Trash2, Pin, Reply, MoreHorizontal,
+  Paperclip, Send, Smile, AtSign, Bookmark, Pencil, Trash2, Pin, Reply, MoreHorizontal, CheckCheck,
   FileText, FileImage, FileVideo, FileSpreadsheet, FileArchive, Presentation, Download, Video, AlertCircle, X,
   Phone,
 } from 'lucide-react'
@@ -96,16 +96,23 @@ export function MeetingCard({ id }) {
 
 // ---------- single message ----------
 export function MessageItem({ m, compact = false, onReply, canThread = false, bubble = false }) {
-  const { user, toast, tenant } = useApp()
+  const { user, toast, tenant, people } = useApp()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(m.body)
+  const [openReaction, setOpenReaction] = useState(null)
+  const [saved, setSaved] = useState(Boolean(m.saved))
   const mine = m.sender && m.sender.id === user.id
   const meetingIds = [...(m.body || '').matchAll(/\[meeting:(\d+)\]/g)].map((x) => x[1])
 
+  useEffect(() => { setSaved(Boolean(m.saved)) }, [m.saved])
+
   const react = (emoji) => post(`/api/messages/${m.id}/react`, { emoji }).catch((e) => toast(e.message, 'error'))
   const save = async () => {
-    const r = await post(`/api/messages/${m.id}/save`)
-    toast(r.saved ? 'Saved. Find it under your profile › Saved.' : 'Removed from saved.')
+    try {
+      const r = await post(`/api/messages/${m.id}/save`)
+      setSaved(r.saved)
+      toast(r.saved ? 'Saved. Find it under your profile › Saved.' : 'Removed from saved.')
+    } catch (e) { toast(e.message, 'error') }
   }
   const pin = () => post(`/api/messages/${m.id}/pin`).catch((e) => toast(e.message, 'error'))
   const remove = async () => {
@@ -133,8 +140,14 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
           {!(bubble && mine) && <b>{m.sender.name}</b>}
           <span className="muted" title={timeFull(m.created_at)}>{timeShort(m.created_at)}</span>
           {m.edited && !m.deleted && <span className="muted">Edited</span>}
+          {saved && <small className="saved-indicator" title="Saved"><Bookmark size={12} /> Saved</small>}
           {m.pinned && <span className="tag"><Pin size={11} /> Pinned</span>}
           {m.important && <span className="tag danger"><AlertCircle size={11} /> Important</span>}
+          {mine && m.read_by?.length > 0 && (
+            <small className="read-receipt" title={`Seen by ${m.read_by.map((p) => p.name).join(', ')}`}>
+              <CheckCheck size={13} /> Seen
+            </small>
+          )}
         </div>
         <div className="msg-content">
           {m.subject && <div className="msg-subject">{m.subject}</div>}
@@ -152,9 +165,32 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
         {m.reactions && m.reactions.length > 0 && (
           <div className="reactions">
             {m.reactions.map((r) => (
-              <button key={r.emoji} className={`reaction ${r.user_ids.includes(user.id) ? 'mine' : ''}`} onClick={() => react(r.emoji)}>
-                {r.emoji} <span>{r.count}</span>
-              </button>
+              <div key={r.emoji} className="reaction-wrap">
+                <button
+                  type="button"
+                  className={`reaction ${r.user_ids.includes(user.id) ? 'mine' : ''}`}
+                  onClick={() => setOpenReaction(openReaction === r.emoji ? null : r.emoji)}
+                  onMouseEnter={() => setOpenReaction(r.emoji)}
+                  onMouseLeave={() => setOpenReaction((v) => v === r.emoji ? null : v)}
+                  aria-expanded={openReaction === r.emoji}
+                >
+                  {r.emoji} <span>{r.count}</span>
+                </button>
+                {openReaction === r.emoji && (
+                  <div className="reaction-details" onMouseEnter={() => setOpenReaction(r.emoji)} onMouseLeave={() => setOpenReaction(null)}>
+                    <b>{r.emoji} {r.count} reaction{r.count === 1 ? '' : 's'}</b>
+                    {(r.users || r.user_ids.map((id) => people[id])).filter(Boolean).map((person) => (
+                      <span key={person.id}>
+                        <Avatar user={person} size={22} />
+                        {person.name}
+                      </span>
+                    ))}
+                    {r.user_ids.includes(user.id) && (
+                      <button type="button" className="reaction-remove" onClick={() => { react(r.emoji); setOpenReaction(null) }}>Remove your reaction</button>
+                    )}
+                  </div>
+                )}
+              </div>
             ))}
           </div>
         )}
@@ -165,7 +201,7 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
           {canThread && onReply && <button onClick={onReply} title="Reply"><Reply size={15} /></button>}
           <Menu trigger={<button title="More"><MoreHorizontal size={15} /></button>}>
             {QUICK_EMOJI.slice(4).map((e) => <button key={e} onClick={() => react(e)}>{e} React</button>)}
-            <button onClick={save}><Bookmark size={15} /> Save</button>
+            <button onClick={save}><Bookmark size={15} /> {saved ? 'Unsave' : 'Save'}</button>
             <button onClick={pin}><Pin size={15} /> {m.pinned ? 'Unpin' : 'Pin'}</button>
             <button onClick={() => { copyText(m.body || '').then((ok) => toast(ok ? 'Copied.' : 'Couldn\u2019t copy automatically \u2014 select the text and press Ctrl+C.', ok ? 'info' : 'error')) }}><FileText size={15} /> Copy text</button>
             {mine && <button onClick={() => { setDraft(m.body); setEditing(true) }}><Pencil size={15} /> Edit</button>}
@@ -277,7 +313,7 @@ export function Composer({ target, placeholder = 'Type a message', members, pare
         <input className="subject-input" placeholder="Add a subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
       )}
       {important && <div className="important-flag"><AlertCircle size={14} /> Marked as important <button onClick={() => setImportant(false)}><X size={12} /></button></div>}
-      <textarea ref={ta} rows={1} value={text} onChange={onChange} onKeyDown={onKey} placeholder={placeholder}
+      <textarea ref={ta} rows={1} value={text} onChange={onChange} onKeyDown={onKey} placeholder={placeholder} spellCheck={false}
         onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); addFiles(f) } }} />
       {(files.length > 0 || uploading) && (
         <div className="pending-files">

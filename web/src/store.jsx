@@ -46,6 +46,10 @@ export function AppProvider({ children }) {
   const refreshBadges = useCallback(async () => {
     try { setBadges(await get('/api/badges')) } catch { /* ignore */ }
   }, [])
+  const refreshAll = useCallback(async () => {
+    await Promise.all([refreshPeople(), refreshBadges()])
+    fire('app:refresh')
+  }, [refreshPeople, refreshBadges])
 
   const login = useCallback((data) => {
     setToken(data.token)
@@ -152,9 +156,9 @@ export function AppProvider({ children }) {
 
   const value = useMemo(() => ({
     session, user: session && session.user, tenant: session && session.tenant, booting, login, logout,
-    people, refreshPeople, badges, refreshBadges, setBadges, toast, toasts, on, emit, connected,
+    people, refreshPeople, badges, refreshBadges, refreshAll, setBadges, toast, toasts, on, emit, connected,
     updateUser, markRead, incomingCall, setIncomingCall, lobby, setLobby,
-  }), [session, booting, login, logout, people, refreshPeople, badges, refreshBadges, toast, toasts, on, emit,
+  }), [session, booting, login, logout, people, refreshPeople, badges, refreshBadges, refreshAll, toast, toasts, on, emit,
     connected, updateUser, markRead, incomingCall, lobby])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Edit, Phone, Video, Search, Users, UserPlus, BellOff, Bell, Pin, EyeOff, LogOut, MessageSquare, Sparkles, MoreHorizontal } from 'lucide-react'
-import { get, patch, post } from '../api'
+import { ArrowLeft, Edit, Phone, Video, Search, Users, UserPlus, BellOff, Bell, Pin, Eye, EyeOff, LogOut, MessageSquare, Sparkles, MoreHorizontal, Trash2 } from 'lucide-react'
+import { del, get, patch, post } from '../api'
 import { useApp } from '../store'
 import { dayLabel, timeShort, PRESENCE } from '../util'
 import { Avatar, Empty, Menu, Modal, PeoplePicker, Spinner, Tabs, Field } from '../components/ui'
@@ -31,31 +31,41 @@ export function startCall(nav, toast, { conversation_id, user_ids, video }) {
     .catch((e) => toast(e.message, 'error'))
 }
 
-function ConvRow({ c, active, onClick }) {
+function ConvRow({ c, active, onClick, hidden, onRestore }) {
   const { user } = useApp()
   const other = c.members.find((m) => m.id !== user.id) || c.members[0]
   return (
-    <button className={`list-row ${active ? 'active' : ''} ${c.unread ? 'unread' : ''}`} onClick={onClick}>
-      {c.kind === 'dm' ? <Avatar user={other} size={36} showPresence />
-        : <span className="avatar group" style={{ width: 36, height: 36 }}><Users size={16} /></span>}
-      <span className="grow ellipsis">
-        <span className="row between"><b className="ellipsis">{c.title}</b><small className="muted">{timeShort(c.last_message_at)}</small></span>
-        <span className="row between"><small className="ellipsis muted">{c.last_message ? `${c.last_message.sender === user.name ? 'You' : c.last_message.sender.split(' ')[0]}: ${c.last_message.body}` : 'No messages yet'}</small>
-          {c.unread > 0 && <i className="count">{c.unread}</i>}{c.muted && <BellOff size={12} className="muted" />}</span>
-      </span>
-    </button>
+    <div className="list-row-wrap">
+      <button className={`list-row ${active ? 'active' : ''} ${c.unread ? 'unread' : ''}`} onClick={onClick}>
+        {c.kind === 'dm' ? <Avatar user={other} size={36} showPresence />
+          : <span className="avatar group" style={{ width: 36, height: 36 }}><Users size={16} /></span>}
+        <span className="grow ellipsis">
+          <span className="row between"><b className="ellipsis">{c.title}</b><small className="muted">{timeShort(c.last_message_at)}</small></span>
+          <span className="row between"><small className="ellipsis muted">{c.last_message ? `${c.last_message.sender === user.name ? 'You' : c.last_message.sender.split(' ')[0]}: ${c.last_message.body}` : 'No messages yet'}</small>
+            {c.unread > 0 && <i className="count">{c.unread}</i>}{c.muted && <BellOff size={12} className="muted" />}</span>
+        </span>
+      </button>
+      {hidden && <button className="icon-btn restore-chat" title="Unhide chat" aria-label={`Unhide ${c.title}`} onClick={onRestore}><Eye size={16} /></button>}
+    </div>
   )
 }
 
 export default function Chat() {
   const { id } = useParams()
   const nav = useNavigate()
-  const { on } = useApp()
+  const { on, toast } = useApp()
   const [list, setList] = useState(null)
   const [filter, setFilter] = useState('')
   const [newOpen, setNewOpen] = useState(false)
+  const [showHidden, setShowHidden] = useState(false)
 
-  const load = useCallback(() => get('/api/conversations').then(setList).catch(() => setList([])), [])
+  const load = useCallback(() => get(`/api/conversations${showHidden ? '?hidden=1' : ''}`).then(setList).catch(() => setList([])), [showHidden])
+  const unhide = async (c) => {
+    try {
+      await patch(`/api/conversations/${c.id}`, { hidden: false })
+      load()
+    } catch (e) { toast(e.message, 'error') }
+  }
   useEffect(() => { load() }, [load])
   useEffect(() => {
     const offs = [on('message:new', (m) => m.conversation_id && load()), on('conversations:changed', load), on('read', load)]
@@ -68,14 +78,22 @@ export default function Chat() {
     <div className={`split ${id ? 'has-detail' : ''}`}>
       <aside className="panel">
         <div className="panel-head">
-          <h2>Chat</h2>
-          <button className="icon-btn" title="New chat" onClick={() => setNewOpen(true)}><Edit size={18} /></button>
+          <h2>{showHidden ? 'Hidden chats' : 'Chat'}</h2>
+          <div className="row gap-sm">
+            <button className="btn ghost sm" title={showHidden ? 'Show chats' : 'Show hidden chats'} onClick={() => setShowHidden((v) => !v)}>
+              <EyeOff size={15} /> {showHidden ? 'Chats' : 'Hidden'}
+            </button>
+            {!showHidden && <button className="icon-btn" title="New chat" onClick={() => setNewOpen(true)}><Edit size={18} /></button>}
+          </div>
         </div>
         <div className="panel-search"><Search size={15} /><input placeholder="Filter by name" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
         <div className="panel-list">
           {list === null ? <Spinner /> : shown.length === 0
-            ? <Empty icon={MessageSquare} title="No chats yet" text="Start a one-to-one or group chat." action={<button className="btn primary" onClick={() => setNewOpen(true)}>New chat</button>} />
-            : shown.map((c) => <ConvRow key={c.id} c={c} active={String(c.id) === id} onClick={() => nav(`/app/chat/${c.id}`)} />)}
+            ? <Empty icon={MessageSquare} title={showHidden ? 'No hidden chats' : 'No chats yet'}
+              text={showHidden ? 'Chats you hide will appear here.' : 'Start a one-to-one or group chat.'}
+              action={!showHidden && <button className="btn primary" onClick={() => setNewOpen(true)}>New chat</button>} />
+            : shown.map((c) => <ConvRow key={c.id} c={c} active={String(c.id) === id}
+              onClick={() => nav(`/app/chat/${c.id}`)} hidden={showHidden} onRestore={() => unhide(c)} />)}
         </div>
       </aside>
       <section className="detail">
@@ -110,11 +128,16 @@ export function useMessageStream(kind, id) {
             ? { ...p, replies: [...(p.replies || []).filter((r) => r.id !== m.id), m], reply_count: (p.reply_count || 0) + ((p.replies || []).some((r) => r.id === m.id) ? 0 : 1) }
             : p)
         }
-        return list.some((x) => x.id === m.id) ? list.map((x) => (x.id === m.id ? m : x)) : [...list, m]
+        return list.some((x) => x.id === m.id)
+          ? list.map((x) => x.id === m.id ? { ...x, ...m, saved: m.saved ?? x.saved } : x)
+          : [...list, m]
       })
       if (document.hasFocus()) markRead({ [key]: id })
     }
-    const offs = [on('message:new', upsert), on('message:update', upsert)]
+    const reloadOnRead = (data) => {
+      if (data?.conversation_id === Number(id)) get(base).then((d) => setMsgs(d.messages)).catch(() => {})
+    }
+    const offs = [on('message:new', upsert), on('message:update', upsert), on('read', reloadOnRead)]
     return () => offs.forEach((f) => f())
   }, [on, id, key, markRead])
 
@@ -155,6 +178,14 @@ function Conversation({ id, onChanged }) {
   const memberIds = conv.members.map((m) => m.id)
   const live = other && people[other.id]
   const update = async (body) => { try { setConv(await patch(`/api/conversations/${id}`, body)); onChanged() } catch (e) { toast(e.message, 'error') } }
+  const deleteChat = async () => {
+    if (!window.confirm('Delete this chat from your chat list? It will only be hidden for you.')) return
+    try {
+      await patch(`/api/conversations/${id}`, { hidden: true })
+      onChanged()
+      nav('/app/chat')
+    } catch (e) { toast(e.message, 'error') }
+  }
 
   let lastDay = ''
   return (
@@ -165,7 +196,9 @@ function Conversation({ id, onChanged }) {
           {conv.kind === 'dm' ? <Avatar user={other} size={36} showPresence /> : <span className="avatar group" style={{ width: 36, height: 36 }}><Users size={16} /></span>}
           <div>
             <h3>{conv.title}</h3>
-            <small className="muted">{conv.kind === 'dm' && live ? (live.status_message || PRESENCE[live.presence]?.label) : `${conv.members.length} people`}</small>
+            {conv.kind === 'dm'
+              ? <small className="muted">{live ? (live.status_message || PRESENCE[live.presence]?.label) : ''}</small>
+              : <button className="member-count" onClick={() => setAddOpen(true)}>{conv.members.length} people</button>}
           </div>
           <Tabs value={tab} onChange={setTab} tabs={[{ value: 'chat', label: 'Chat' }, { value: 'files', label: 'Files' }]} />
         </div>
@@ -173,7 +206,8 @@ function Conversation({ id, onChanged }) {
           <button className="btn ghost" title="Video call" onClick={() => startCall(nav, toast, { conversation_id: id, video: true })}><Video size={18} /></button>
           <button className="btn ghost" title="Audio call" onClick={() => startCall(nav, toast, { conversation_id: id, video: false })}><Phone size={18} /></button>
           <button className="btn ghost" title="Summarise with Assistant" onClick={() => setAi(true)}><Sparkles size={18} /></button>
-          {conv.kind !== 'dm' && <button className="btn ghost" title="Add people" onClick={() => setAddOpen(true)}><UserPlus size={18} /></button>}
+          <button className="btn ghost danger" title="Delete chat" aria-label="Delete chat" onClick={deleteChat}><Trash2 size={18} /></button>
+          {conv.kind !== 'dm' && (user.role === 'admin' || conv.created_by === user.id) && <button className="btn ghost" title="Manage people" aria-label="Manage people" onClick={() => setAddOpen(true)}><UserPlus size={18} /></button>}
           <Menu trigger={<button className="btn ghost" title="More"><MoreHorizontal size={18} /></button>}>
             <button onClick={() => update({ pinned: !conv.pinned })}><Pin size={15} /> {conv.pinned ? 'Unpin' : 'Pin'} chat</button>
             <button onClick={() => update({ muted: !conv.muted })}>{conv.muted ? <Bell size={15} /> : <BellOff size={15} />} {conv.muted ? 'Unmute' : 'Mute'}</button>
@@ -212,11 +246,31 @@ function Conversation({ id, onChanged }) {
 
 function AddPeople({ conv, onClose, onDone }) {
   const [sel, setSel] = useState([])
-  const { toast } = useApp()
+  const { user, toast } = useApp()
+  const canManage = user.role === 'admin' || conv.created_by === user.id
   const add = async () => { try { onDone(await post(`/api/conversations/${conv.id}/members`, { user_ids: sel })) } catch (e) { toast(e.message, 'error') } }
+  const remove = async (member) => {
+    if (!window.confirm(`Remove ${member.name} from this chat?`)) return
+    try { onDone(await del(`/api/conversations/${conv.id}/members/${member.id}`)) } catch (e) { toast(e.message, 'error') }
+  }
   return (
-    <Modal title="Add people" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!sel.length} onClick={add}>Add</button></>}>
-      <PeoplePicker selected={sel} onChange={setSel} exclude={conv.members.map((m) => m.id)} />
+    <Modal title="Group members" onClose={onClose} width={560} footer={<><button className="btn" onClick={onClose}>Close</button>{canManage && <button className="btn primary" disabled={!sel.length} onClick={add}>Add selected</button>}</>}>
+      <div className="stack">
+        <h4>{conv.members.length} people in this chat</h4>
+        <div className="table-list">
+          {conv.members.map((member) => (
+            <div key={member.id} className="table-row">
+              <Avatar user={member} size={32} showPresence />
+              <div className="grow"><b>{member.name}</b>{member.id === user.id && <small className="muted"> (you)</small>}</div>
+              {canManage && member.id !== user.id && <button className="btn ghost danger" onClick={() => remove(member)}>Remove</button>}
+            </div>
+          ))}
+        </div>
+        {canManage && <>
+          <h4>Add people</h4>
+          <PeoplePicker selected={sel} onChange={setSel} exclude={conv.members.map((m) => m.id)} />
+        </>}
+      </div>
     </Modal>
   )
 }

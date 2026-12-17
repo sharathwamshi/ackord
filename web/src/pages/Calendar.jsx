@@ -107,23 +107,40 @@ export default function Calendar() {
   const { on } = useApp()
   const [params, setParams] = useSearchParams()
   const [week, setWeek] = useState(() => startOfWeek(new Date()))
+  const [view, setView] = useState('week')
   const [items, setItems] = useState(null)
   const [newOpen, setNewOpen] = useState(null)
   const detail = params.get('m')
   const gridRef = useRef(null)
-  const days = [...Array(7)].map((_, i) => { const d = new Date(week); d.setDate(d.getDate() + i); return d })
+  const days = view === 'day'
+    ? [new Date(week)]
+    : [...Array(7)].map((_, i) => { const d = new Date(week); d.setDate(d.getDate() + i); return d })
   const mobile = window.innerWidth < 760
 
   const load = useCallback(() => {
-    const to = new Date(week); to.setDate(to.getDate() + 7)
-    get(`/api/meetings?from=${week.toISOString().replace('Z', '')}&to=${to.toISOString().replace('Z', '')}`).then(setItems).catch(() => setItems([]))
-  }, [week])
+    const from = view === 'month' ? new Date(week.getFullYear(), week.getMonth(), 1) : new Date(week)
+    const to = view === 'month'
+      ? new Date(week.getFullYear(), week.getMonth() + 1, 1)
+      : view === 'day'
+        ? new Date(week.getFullYear(), week.getMonth(), week.getDate() + 1)
+        : new Date(week.getTime() + 7 * 86400000)
+    get(`/api/meetings?from=${from.toISOString().replace('Z', '')}&to=${to.toISOString().replace('Z', '')}`).then(setItems).catch(() => setItems([]))
+  }, [week, view])
   useEffect(() => { load() }, [load])
   useEffect(() => on('meetings:changed', load), [on, load])
   useLayoutEffect(() => { if (gridRef.current) gridRef.current.scrollTop = HOUR * 7.5 }, [items === null])
 
-  const title = `${days[0].toLocaleDateString([], { day: 'numeric', month: 'short' })} – ${days[6].toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}`
-  const shift = (n) => setWeek((w) => { const x = new Date(w); x.setDate(x.getDate() + n * 7); return x })
+  const title = view === 'month'
+    ? week.toLocaleDateString([], { month: 'long', year: 'numeric' })
+    : view === 'day'
+      ? week.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })
+      : `${days[0].toLocaleDateString([], { day: 'numeric', month: 'short' })} – ${days[6].toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}`
+  const shift = (n) => setWeek((w) => {
+    const x = new Date(w)
+    if (view === 'month') x.setMonth(x.getMonth() + n)
+    else x.setDate(x.getDate() + n * (view === 'day' ? 1 : 7))
+    return x
+  })
   const today = new Date().toDateString()
 
   return (
@@ -131,14 +148,57 @@ export default function Calendar() {
       <div className="page-head">
         <div className="row gap">
           <h2>Calendar</h2>
-          <button className="btn sm" onClick={() => setWeek(startOfWeek(new Date()))}>Today</button>
-          <button className="icon-btn" onClick={() => shift(-1)} aria-label="Previous week"><ChevronLeft size={18} /></button>
-          <button className="icon-btn" onClick={() => shift(1)} aria-label="Next week"><ChevronRight size={18} /></button>
+          <button className="btn sm" onClick={() => setWeek(view === 'day' ? new Date() : startOfWeek(new Date()))}>Today</button>
+          <button className="icon-btn" onClick={() => shift(-1)} aria-label={`Previous ${view}`}><ChevronLeft size={18} /></button>
+          <button className="icon-btn" onClick={() => shift(1)} aria-label={`Next ${view}`}><ChevronRight size={18} /></button>
           <span className="muted">{title}</span>
         </div>
-        <button className="btn primary" onClick={() => setNewOpen({})}><Plus size={16} /> New meeting</button>
+        <div className="row gap-sm">
+          <div className="calendar-view-switch" aria-label="Calendar view">
+            {[['day', 'Day'], ['week', 'Week'], ['month', 'Month']].map(([value, label]) => (
+              <button key={value} type="button" className={view === value ? 'active' : ''} onClick={() => setView(value)}>{label}</button>
+            ))}
+          </div>
+          <button className="btn primary" onClick={() => setNewOpen({})}><Plus size={16} /> New meeting</button>
+        </div>
       </div>
-      {items === null ? <Spinner /> : mobile ? (
+      {items === null ? <Spinner /> : view === 'month' ? (
+        <div className="month-calendar">
+          <div className="month-head">
+            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label) => <div key={label}>{label}</div>)}
+          </div>
+          <div className="month-grid">
+            {[...Array(42)].map((_, i) => {
+              const first = new Date(week.getFullYear(), week.getMonth(), 1)
+              const mondayOffset = (first.getDay() + 6) % 7
+              const d = new Date(first)
+              d.setDate(1 - mondayOffset + i)
+              const dayItems = items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString())
+              const outside = d.getMonth() !== week.getMonth()
+              return (
+                <div key={d.toISOString()} className={`month-cell ${outside ? 'outside' : ''}`}>
+                  <button
+                    type="button"
+                    className={`month-date ${d.toDateString() === today ? 'today' : ''}`}
+                    onClick={() => { setWeek(d); setView('day') }}
+                    aria-label={d.toLocaleDateString([], { dateStyle: 'full' })}
+                  >
+                    {d.getDate()}
+                  </button>
+                  <div className="month-events">
+                    {dayItems.map((m) => (
+                      <button key={m.id} className={`month-event r-${m.my_response}`} onClick={() => setParams({ m: m.id })}>
+                        <b>{m.title}</b>
+                        <small>{new Date(m.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ) : mobile ? (
         <div className="agenda">
           {days.map((d) => {
             const list = items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString())

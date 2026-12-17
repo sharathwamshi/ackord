@@ -3,8 +3,8 @@ from flask import Blueprint, g, jsonify
 from .common import (audit, auth_required, body, can_access_channel, can_manage_team,
                      can_see_team, emit_users, err, notify, team_member, user_brief)
 from .extensions import db
-from .models import (Channel, ChannelMember, ChannelRead, Message, Team, TeamMember,
-                     Tenant, User, iso)
+from .models import (Attachment, Channel, ChannelMember, ChannelRead, Meeting, MeetingAttendee,
+                     Message, Notification, Reaction, SavedMessage, Team, TeamMember, Tenant, User, iso)
 
 bp = Blueprint("teams", __name__, url_prefix="/api")
 
@@ -91,6 +91,31 @@ def get_team(tid):
     return jsonify(d)
 
 
+@bp.get("/teams/<int:tid>/members/<int:uid>")
+@auth_required
+def get_team_member(tid, uid):
+    t = db.session.get(Team, tid)
+    if not t or t.tenant_id != g.user.tenant_id:
+        return err("Team member not found.", 404)
+    requester_membership = team_member(tid, g.user.id)
+    membership = team_member(tid, uid)
+    if not requester_membership or not membership:
+        return err("Team member not found.", 404)
+    member = db.session.get(User, uid)
+    if not member:
+        return err("Team member not found.", 404)
+    return jsonify({
+        "id": member.id,
+        "name": member.name,
+        "email": member.email,
+        "title": member.title,
+        "phone": member.phone,
+        "avatar_color": member.avatar_color,
+        "presence": member.presence(),
+        "team_role": membership.role,
+    })
+
+
 @bp.patch("/teams/<int:tid>")
 @auth_required
 def update_team(tid):
@@ -110,6 +135,47 @@ def update_team(tid):
     db.session.commit()
     emit_users([m.user_id for m in TeamMember.query.filter_by(team_id=t.id)], "teams:changed", {})
     return jsonify(team_dict(t, g.user))
+
+
+@bp.delete("/teams/<int:tid>")
+@auth_required
+def delete_team(tid):
+    t = db.session.get(Team, tid)
+    if not t or t.tenant_id != g.user.tenant_id:
+        return err("Team not found.", 404)
+    if not can_manage_team(g.user, t):
+        return err("Only team owners or admins can delete this team.", 403)
+
+    member_ids = [m.user_id for m in TeamMember.query.filter_by(team_id=t.id)]
+    channel_ids = [c.id for c in Channel.query.filter_by(team_id=t.id)]
+    message_ids = [m.id for m in Message.query.filter(Message.channel_id.in_(channel_ids)).all()] if channel_ids else []
+
+    if channel_ids:
+        meetings = Meeting.query.filter(Meeting.channel_id.in_(channel_ids)).all()
+        meeting_ids = [m.id for m in meetings]
+        if meeting_ids:
+            MeetingAttendee.query.filter(MeetingAttendee.meeting_id.in_(meeting_ids)).delete(synchronize_session=False)
+            Meeting.query.filter(Meeting.id.in_(meeting_ids)).delete(synchronize_session=False)
+
+        if message_ids:
+            Reaction.query.filter(Reaction.message_id.in_(message_ids)).delete(synchronize_session=False)
+            SavedMessage.query.filter(SavedMessage.message_id.in_(message_ids)).delete(synchronize_session=False)
+            Attachment.query.filter(Attachment.message_id.in_(message_ids)).delete(synchronize_session=False)
+            Message.query.filter(Message.id.in_(message_ids)).delete(synchronize_session=False)
+
+        Attachment.query.filter(Attachment.channel_id.in_(channel_ids)).delete(synchronize_session=False)
+        ChannelMember.query.filter(ChannelMember.channel_id.in_(channel_ids)).delete(synchronize_session=False)
+        ChannelRead.query.filter(ChannelRead.channel_id.in_(channel_ids)).delete(synchronize_session=False)
+        Channel.query.filter(Channel.id.in_(channel_ids)).delete(synchronize_session=False)
+
+    TeamMember.query.filter_by(team_id=t.id).delete(synchronize_session=False)
+    Notification.query.filter(Notification.link.like(f"team:{t.id}%")).delete(synchronize_session=False)
+    name = t.name
+    db.session.delete(t)
+    db.session.commit()
+    audit("team.delete", name)
+    emit_users(member_ids, "teams:changed", {})
+    return jsonify({"ok": True})
 
 
 @bp.post("/teams/<int:tid>/join")
