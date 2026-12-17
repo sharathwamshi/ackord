@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, Plus, ChevronDown, ChevronRight, Lock, Hash, MoreHorizontal, Video, Sparkles, Users, Settings, LogOut,
-  BellOff, Bell, UserPlus, Archive, MessageSquarePlus, Search, CalendarPlus,
+  BellOff, Bell, UserPlus, Archive, MessageSquarePlus, Search, CalendarPlus, Trash2,
 } from 'lucide-react'
 import { get, patch, post, del } from '../api'
 import { useApp } from '../store'
@@ -16,7 +16,7 @@ import { ScheduleModal } from './Calendar'
 export default function Teams() {
   const { cid } = useParams()
   const nav = useNavigate()
-  const { on, user, tenant } = useApp()
+  const { on, user, tenant, toast } = useApp()
   const [teams, setTeams] = useState(null)
   const [open, setOpen] = useState({})
   const [create, setCreate] = useState(false)
@@ -66,6 +66,16 @@ export default function Teams() {
                       <button onClick={() => setNewChannel(t)}><Hash size={15} /> Add channel</button>
                       <button onClick={() => setManage(t.id)}><Users size={15} /> Manage team</button>
                       <button className="danger" onClick={async () => { if (window.confirm(`Leave ${t.name}?`)) { await post(`/api/teams/${t.id}/leave`).catch(() => {}); load() } }}><LogOut size={15} /> Leave team</button>
+                      {(t.my_role === 'owner' || user.role === 'admin') && (
+                        <button className="danger" onClick={async () => {
+                          if (!window.confirm(`Delete ${t.name}? This permanently removes the team, channels, and their messages.`)) return
+                          try {
+                            await del(`/api/teams/${t.id}`)
+                            if (cid && t.channels?.some((c) => String(c.id) === cid)) nav('/app/teams')
+                            load()
+                          } catch (e) { toast(e.message, 'error') }
+                        }}><Trash2 size={15} /> Delete team</button>
+                      )}
                     </Menu>
                   </div>
                   {isOpen && (t.channels || []).map((c) => (
@@ -212,20 +222,71 @@ function ChannelView({ id, onChanged, onManage }) {
 function ChannelMembers({ ch, teamMembers, onChanged }) {
   const [add, setAdd] = useState(false)
   const [sel, setSel] = useState([])
+  const [selectedMember, setSelectedMember] = useState(null)
+  const [profileLoading, setProfileLoading] = useState(false)
+  const profileRequest = useRef(0)
+  const { toast } = useApp()
   const list = ch.is_private ? ch.members || [] : teamMembers
+  const openProfile = async (member) => {
+    const requestId = ++profileRequest.current
+    setSelectedMember(member)
+    setProfileLoading(true)
+    try {
+      const profile = await get(`/api/teams/${ch.team_id}/members/${member.id}`)
+      if (profileRequest.current === requestId) setSelectedMember(profile)
+    } catch (e) {
+      if (profileRequest.current === requestId) {
+        setSelectedMember(null)
+        toast(e.message, 'error')
+      }
+    } finally {
+      if (profileRequest.current === requestId) setProfileLoading(false)
+    }
+  }
+  const closeProfile = () => {
+    profileRequest.current += 1
+    setProfileLoading(false)
+    setSelectedMember(null)
+  }
   return (
     <div className="scroll pad">
       <div className="row between"><h4>{list.length} {ch.is_private ? 'channel members' : 'team members'}</h4>
         {ch.is_private && <button className="btn" onClick={() => setAdd(true)}><UserPlus size={15} /> Add people</button>}</div>
       {ch.description && <p className="muted">{ch.description}</p>}
       <div className="people-grid">
-        {list.map((m) => <div key={m.id} className="person-card"><Avatar user={m} size={40} showPresence /><div><b>{m.name}</b>{m.team_role === 'owner' && <small className="tag">Owner</small>}</div></div>)}
+        {list.map((m) => (
+          <button key={m.id} type="button" className="person-card" onClick={() => openProfile(m)} aria-label={`View ${m.name}'s profile`}>
+            <Avatar user={m} size={40} showPresence />
+            <div><b>{m.name}</b>{m.team_role === 'owner' && <small className="tag">Owner</small>}</div>
+          </button>
+        ))}
       </div>
       {add && (
         <Modal title="Add people to channel" onClose={() => setAdd(false)}
           footer={<><button className="btn" onClick={() => setAdd(false)}>Cancel</button><button className="btn primary" onClick={async () => { await post(`/api/channels/${ch.id}/members`, { user_ids: sel }); setAdd(false); onChanged() }}>Add</button></>}>
           <p className="muted small">Only people in the team can be added.</p>
           <PeoplePicker selected={sel} onChange={setSel} exclude={list.map((m) => m.id)} />
+        </Modal>
+      )}
+      {selectedMember && (
+        <Modal title="Member profile" onClose={closeProfile} width={440}>
+          {profileLoading ? <Spinner label="Loading profile…" /> : (
+            <div className="stack">
+              <div className="member-profile">
+                <Avatar user={selectedMember} size={60} showPresence />
+                <div>
+                  <h3>{selectedMember.name}</h3>
+                  {selectedMember.title && <small className="muted">{selectedMember.title}</small>}
+                  {selectedMember.team_role === 'owner' && <small className="tag">Team owner</small>}
+                </div>
+              </div>
+              <div className="member-profile-details">
+                {selectedMember.email && <div><small className="muted">Email</small><a href={`mailto:${selectedMember.email}`}>{selectedMember.email}</a></div>}
+                {selectedMember.phone && <div><small className="muted">Phone</small><a href={`tel:${selectedMember.phone}`}>{selectedMember.phone}</a></div>}
+                {!selectedMember.email && !selectedMember.phone && <small className="muted">No contact information has been provided.</small>}
+              </div>
+            </div>
+          )}
         </Modal>
       )}
     </div>
@@ -316,6 +377,7 @@ function EditChannel({ ch, onClose, onDone }) {
 
 function ManageTeam({ id, onClose }) {
   const { user, toast } = useApp()
+  const nav = useNavigate()
   const [t, setT] = useState(null)
   const [tab, setTab] = useState('members')
   const [sel, setSel] = useState([])
@@ -357,7 +419,13 @@ function ManageTeam({ id, onClose }) {
           <Toggle label="Private team" checked={f.visibility === 'private'} onChange={(v) => setF({ ...f, visibility: v ? 'private' : 'public' })} />
           <div className="row between">
             <button className="btn danger-outline" onClick={() => { if (window.confirm('Archive this team? Members will no longer see it.')) act(patch(`/api/teams/${id}`, { archived: true })).then(onClose) }}><Archive size={15} /> Archive team</button>
-            <button className="btn primary" onClick={() => act(patch(`/api/teams/${id}`, f)).then(() => toast('Team updated.'))}>Save changes</button>
+            <div className="row gap-sm">
+              {owner && <button className="btn danger-outline" onClick={async () => {
+                if (!window.confirm(`Delete ${t.name}? This permanently removes the team, channels, and their messages.`)) return
+                try { await del(`/api/teams/${id}`); onClose(); nav('/app/teams'); toast('Team deleted.') } catch (e) { toast(e.message, 'error') }
+              }}><Trash2 size={15} /> Delete team</button>}
+              <button className="btn primary" onClick={() => act(patch(`/api/teams/${id}`, f)).then(() => toast('Team updated.'))}>Save changes</button>
+            </div>
           </div>
         </div>
       )}

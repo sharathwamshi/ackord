@@ -1,13 +1,16 @@
 import random
 import re
-from datetime import datetime
+import secrets
+import hashlib
+from datetime import datetime, timedelta
 
-from flask import Blueprint, g, jsonify
+from flask import Blueprint, g, jsonify, current_app
 
 from .common import (AVATAR_COLORS, auth_required, body, check_password, emit_users, err,
                      hash_password, make_token)
 from .extensions import db
-from .models import Channel, Invite, Team, TeamMember, Tenant, User
+from .models import Channel, Invite, PasswordReset, Team, TeamMember, Tenant, User
+from .push import send_email
 
 bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 
@@ -73,6 +76,51 @@ def login():
     if not u.is_active:
         return err("Your account has been deactivated. Please contact your admin.", 403)
     return jsonify(_session(u))
+
+
+@bp.post("/forgot-password")
+def forgot_password():
+    email = (body().get("email") or "").strip().lower()
+    user = User.query.filter_by(email=email).first()
+    if user and user.is_active:
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        PasswordReset.query.filter_by(user_id=user.id, used_at=None).delete()
+        reset = PasswordReset(
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=datetime.utcnow() + timedelta(hours=1),
+        )
+        db.session.add(reset)
+        db.session.commit()
+        public_url = current_app.config["PUBLIC_WEB_URL"].rstrip("/")
+        send_email(
+            email,
+            "Reset your Ackord password",
+            f"Reset your Ackord password using this link:\n\n"
+            f"{public_url}/reset-password/{token}\n\nThis link expires in 1 hour.",
+        )
+    return jsonify({"ok": True, "message": "If that email is registered, a password reset link has been sent."})
+
+
+@bp.post("/reset-password")
+def reset_password():
+    d = body()
+    token = d.get("token") or ""
+    password = d.get("password") or ""
+    if len(password) < 8:
+        return err("Password must be at least 8 characters.")
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    reset = PasswordReset.query.filter_by(token_hash=token_hash, used_at=None).first()
+    if not reset or reset.expires_at < datetime.utcnow():
+        return err("This password reset link is invalid or has expired.", 400)
+    user = db.session.get(User, reset.user_id)
+    if not user or not user.is_active:
+        return err("This account cannot reset its password.", 400)
+    user.password_hash = hash_password(password)
+    reset.used_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({"ok": True, "message": "Your password has been reset. You can now sign in."})
 
 
 @bp.get("/invite/<token>")

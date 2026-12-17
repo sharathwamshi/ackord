@@ -61,6 +61,6 @@
 
 - The full Cypress run exposed intermittent `POST /api/read` HTTP 500 responses
   while channel views initialized. Flask logged a duplicate
-  `channel_reads(channel_id, user_id)` unique-constraint violation. This is an
-  application defect to investigate; Cypress setup and production source were
-  not changed to hide it. See [runtime-validation-report.md](./runtime-validation-report.md).
+  `channel_reads(channel_id, user_id)` unique-constraint violation. The suite
+  does not suppress this backend error; it remains an application issue to
+  investigate. See [runtime-validation-report.md](./runtime-validation-report.md).

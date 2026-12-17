@@ -45,16 +45,14 @@ describe('Teams, channels, chat and shared files', () => {
     cy.get('[role="dialog"]').contains('button', 'Cancel').click()
 
     const teamName = `Duplicate Check ${Date.now()}`
+    cy.intercept('POST', '/api/teams').as('createTeam')
     teamsPage.openCreateMenu()
     teamsPage.createTeam(teamName)
-    cy.window().then((window) => cy.request({
-      url: '/api/teams',
-      headers: { Authorization: `Bearer ${window.localStorage.getItem('ackord.token')}` },
-    })).then(({ body: teams }) => {
-      const team = teams.find((item) => item.name === teamName)
+    cy.wait('@createTeam').then(({ response }) => {
+      expect(response.statusCode).to.eq(200)
       return cy.window().then((window) => cy.request({
         method: 'POST',
-        url: `/api/teams/${team.id}/channels`,
+        url: `/api/teams/${response.body.id}/channels`,
         headers: { Authorization: `Bearer ${window.localStorage.getItem('ackord.token')}` },
         body: { name: 'General' },
         failOnStatusCode: false,

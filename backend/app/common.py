@@ -161,9 +161,11 @@ def user_brief(uid):
 def message_dict(m, with_replies=False, me_id=None):
     reacts = {}
     for r in Reaction.query.filter_by(message_id=m.id).all():
-        e = reacts.setdefault(r.emoji, {"emoji": r.emoji, "count": 0, "user_ids": []})
+        e = reacts.setdefault(r.emoji, {"emoji": r.emoji, "count": 0, "user_ids": [], "users": []})
         e["count"] += 1
         e["user_ids"].append(r.user_id)
+        person = user_brief(r.user_id)
+        e["users"].append({"id": person["id"], "name": person["name"], "avatar_color": person["avatar_color"]})
     files = [a.to_dict() for a in Attachment.query.filter_by(message_id=m.id).all()]
     d = {
         "id": m.id, "channel_id": m.channel_id, "conversation_id": m.conversation_id,
@@ -173,6 +175,12 @@ def message_dict(m, with_replies=False, me_id=None):
         "created_at": iso(m.created_at), "sender": user_brief(m.sender_id),
         "reactions": list(reacts.values()), "files": [] if m.deleted_at else files,
     }
+    if m.conversation_id:
+        read_by = []
+        for member in ConversationMember.query.filter_by(conversation_id=m.conversation_id).all():
+            if member.user_id != m.sender_id and member.last_read_at and member.last_read_at >= m.created_at:
+                read_by.append(user_brief(member.user_id))
+        d["read_by"] = read_by
     if with_replies:
         q = Message.query.filter_by(parent_id=m.id).order_by(Message.created_at.asc())
         d["reply_count"] = q.count()
@@ -198,6 +206,7 @@ def conv_dict(conv, me):
                                        Message.sender_id != me.id).count())
     return {
         "id": conv.id, "kind": conv.kind, "title": title, "custom_title": conv.title,
+        "created_by": conv.created_by,
         "members": [user_brief(x.user_id) for x in members],
         "last_message": ({"body": ("Message deleted" if last.deleted_at else
                                    (re.sub(r"\*\*|`|\n?\[meeting:\d+\]", "", last.body or "").replace("\n", " ") or "Sent a file")),

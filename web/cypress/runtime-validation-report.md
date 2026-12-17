@@ -1,6 +1,6 @@
 # Runtime Validation Report
 
-**Generated**: 2026-12-17T12:05:34+05:30
+**Generated**: 2026-12-17T12:15:58+05:30
 **Target**: Ackord repository root
 
 ## Summary
@@ -48,7 +48,7 @@ JavaScript syntax checks passed for Cypress specs, support files, and the E2E ru
 
 | Severity | Description | Evidence |
 |---|---|---|
-| Medium | `POST /api/read` returned HTTP 500 while opening a channel. Flask reported `sqlite3.IntegrityError: UNIQUE constraint failed: channel_reads.channel_id, channel_reads.user_id` when duplicate read markers were inserted. | Full-suite runner log; endpoint implementation in `backend/app/routes_chat.py` (`mark_read`) |
+| Medium | `POST /api/read` returned HTTP 500 while opening a channel. Flask reported `sqlite3.IntegrityError: UNIQUE constraint failed: channel_reads.channel_id, channel_reads.user_id` when duplicate read markers were inserted. This was reproduced in the latest full-suite run. | Full-suite runner log; endpoint implementation in `backend/app/routes_chat.py` (`mark_read`) |
 
 This was observed alongside passing Cypress assertions and does not change the E2E command's exit code. The backend source was not modified; this should be investigated and fixed by the application owner.
 

@@ -24,7 +24,16 @@ def _page(q, with_replies):
     rows = q.order_by(Message.id.desc()).limit(PAGE + 1).all()
     has_more = len(rows) > PAGE
     rows = list(reversed(rows[:PAGE]))
-    return jsonify({"messages": [message_dict(m, with_replies=with_replies) for m in rows],
+    saved_ids = set()
+    if rows:
+        saved_ids = {s.message_id for s in SavedMessage.query.filter(
+            SavedMessage.user_id == g.user.id,
+            SavedMessage.message_id.in_([m.id for m in rows]),
+        ).all()}
+    messages = [message_dict(m, with_replies=with_replies) for m in rows]
+    for message in messages:
+        message["saved"] = message["id"] in saved_ids
+    return jsonify({"messages": messages,
                     "has_more": has_more})
 
 
@@ -110,7 +119,8 @@ def post_channel_message(cid):
 @bp.get("/conversations")
 @auth_required
 def conversations():
-    mems = ConversationMember.query.filter_by(user_id=g.user.id, hidden=False).all()
+    include_hidden = request.args.get("hidden", "").lower() in ("1", "true")
+    mems = ConversationMember.query.filter_by(user_id=g.user.id, hidden=include_hidden).all()
     ids = [m.conversation_id for m in mems]
     if not ids:
         return jsonify([])
@@ -183,6 +193,8 @@ def add_conv_members(cid):
         return err("Chat not found.", 404)
     if c.kind == "dm":
         return err("Start a new group chat to add more people.")
+    if g.user.role != "admin" and c.created_by != g.user.id:
+        return err("Only the group creator or an admin can add or remove people.", 403)
     added = []
     for uid in body().get("user_ids") or []:
         u = db.session.get(User, int(uid))
@@ -194,6 +206,36 @@ def add_conv_members(cid):
                                body=f"{g.user.name} added {', '.join(added)} to the chat."))
     db.session.commit()
     emit_users(conv_user_ids(cid), "conversations:changed", {})
+    return jsonify(conv_dict(c, g.user))
+
+
+@bp.delete("/conversations/<int:cid>/members/<int:uid>")
+@auth_required
+def remove_conv_member(cid, uid):
+    c = db.session.get(Conversation, cid)
+    if not can_access_conv(g.user, c):
+        return err("Chat not found.", 404)
+    if c.kind == "dm":
+        return err("Direct chats cannot be edited.")
+    if g.user.role != "admin" and c.created_by != g.user.id:
+        return err("Only the group creator or an admin can remove people.", 403)
+    member = ConversationMember.query.filter_by(conversation_id=cid, user_id=uid).first()
+    if not member:
+        return err("This person is not in the chat.", 404)
+    if uid == g.user.id:
+        return err("Use Leave chat to remove yourself.", 400)
+    u = db.session.get(User, uid)
+    if not u or u.tenant_id != g.user.tenant_id:
+        return err("Person not found.", 404)
+    db.session.delete(member)
+    db.session.add(Message(
+        tenant_id=c.tenant_id,
+        conversation_id=cid,
+        kind="system",
+        body=f"{g.user.name} removed {u.name} from the chat.",
+    ))
+    db.session.commit()
+    emit_users(conv_user_ids(cid) + [uid], "conversations:changed", {})
     return jsonify(conv_dict(c, g.user))
 
 
@@ -267,10 +309,14 @@ def mark_read():
         else:
             r.last_read_at = nowt
     if d.get("conversation_id"):
-        ConversationMember.query.filter_by(conversation_id=int(d["conversation_id"]),
+        conversation_id = int(d["conversation_id"])
+        ConversationMember.query.filter_by(conversation_id=conversation_id,
                                            user_id=g.user.id).update({"last_read_at": nowt})
     db.session.commit()
-    emit_users([g.user.id], "read", d)
+    if d.get("conversation_id"):
+        emit_users(conv_user_ids(conversation_id), "read", d)
+    else:
+        emit_users([g.user.id], "read", d)
     return jsonify({"ok": True})
 
 

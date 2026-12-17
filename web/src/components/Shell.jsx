@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell, MessageSquare, Users, CalendarDays, Phone, Files, Sparkles, Shield, Search, LogOut, Settings,
   Bookmark, PhoneOff, Video, WifiOff, Check, X, Menu as MenuIcon,
+  RefreshCw,
 } from 'lucide-react'
 import { patch, post } from '../api'
 import { useApp } from '../store'
@@ -98,11 +99,35 @@ function LobbyRequests() {
 }
 
 export default function Shell() {
-  const { user, tenant, badges, connected } = useApp()
+  const { user, tenant, badges, connected, refreshAll, toast } = useApp()
   const nav = useNavigate()
+  const location = useLocation()
   const [q, setQ] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const refresh = async () => {
+    if (refreshing) return
+    setRefreshing(true)
+    try {
+      await refreshAll()
+      toast('Refreshed', 'info')
+    } catch {
+      toast('Could not refresh. Please try again.', 'error')
+    } finally {
+      setRefreshing(false)
+    }
+  }
+  const clearSearch = () => {
+    setQ('')
+    if (location.pathname === '/app/search') nav('/app/search')
+  }
   useEffect(() => {
-    const k = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') { e.preventDefault(); document.getElementById('global-search')?.focus() } }
+    setQ('')
+  }, [location.pathname])
+  useEffect(() => {
+    const k = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') { e.preventDefault(); document.getElementById('global-search')?.focus() }
+      if (e.key === 'Escape' && document.activeElement?.id === 'global-search') clearSearch()
+    }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [])
@@ -114,9 +139,14 @@ export default function Shell() {
         <form className="global-search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/app/search?q=${encodeURIComponent(q.trim())}`) }}>
           <Search size={16} />
           <input id="global-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search messages, people, files (Ctrl+E)" />
+          {q && <button className="search-clear" type="button" onClick={clearSearch} aria-label="Clear search"><X size={14} /></button>}
         </form>
         <div className="topbar-right">
           {!connected && <span className="offline-pill"><WifiOff size={14} /> Reconnecting…</span>}
+          <button className="btn sm topbar-refresh" type="button" title="Refresh" aria-label="Refresh" onClick={refresh} disabled={refreshing}>
+            <RefreshCw size={15} className={refreshing ? 'spinning' : ''} />
+            <span>Refresh</span>
+          </button>
           <StatusMenu />
         </div>
       </header>

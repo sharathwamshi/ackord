@@ -1,16 +1,63 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { LiveKitRoom, PreJoin, VideoConference, RoomAudioRenderer } from '@livekit/components-react'
 import '@livekit/components-styles'
-import { Copy, ArrowLeft, Users } from 'lucide-react'
+import { Copy, PhoneOff, Users, MessageSquare, Send, X } from 'lucide-react'
 import { get, getToken, post } from '../api'
 import { useApp } from '../store'
 import { Logo } from './Auth'
 import { Field, Spinner } from '../components/ui'
 import { copyText } from '../util'
 
-function Room({ url, token, title, joinUrl, onLeave, defaultVideo, name, onCopy }) {
+function InCallChat({ conversationId, onClose }) {
+  const { user, on, toast } = useApp()
+  const [messages, setMessages] = useState([])
+  const [text, setText] = useState('')
+  const listRef = useRef(null)
+  const load = useCallback(() => {
+    if (!conversationId) return
+    get(`/api/conversations/${conversationId}/messages`).then((d) => setMessages(d.messages || [])).catch(() => {})
+  }, [conversationId])
+  useEffect(() => { load() }, [load])
+  useEffect(() => on('message:new', (m) => {
+    if (m.conversation_id === conversationId) load()
+  }), [on, conversationId, load])
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
+  }, [messages])
+  const send = async (e) => {
+    e.preventDefault()
+    const body = text.trim()
+    if (!body) return
+    try {
+      await post(`/api/conversations/${conversationId}/messages`, { body })
+      setText('')
+      load()
+    } catch (er) { toast(er.message, 'error') }
+  }
+  return (
+    <aside className="in-call-chat">
+      <div className="in-call-chat-head"><b>Messages</b><button className="icon-btn" type="button" onClick={onClose} aria-label="Close messages"><X size={18} /></button></div>
+      <div className="in-call-chat-list" ref={listRef}>
+        {messages.filter((m) => m.kind !== 'call').map((m) => (
+          <div key={m.id} className={`in-call-message ${m.sender?.id === user.id ? 'mine' : ''}`}>
+            {m.sender?.id !== user.id && <small>{m.sender?.name}</small>}
+            <div>{m.body}</div>
+          </div>
+        ))}
+        {messages.filter((m) => m.kind !== 'call').length === 0 && <p className="muted small">No messages yet.</p>}
+      </div>
+      <form className="in-call-chat-form" onSubmit={send}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Enter a message..." aria-label="Message" />
+        <button className="btn primary" type="submit" disabled={!text.trim()}><Send size={15} /> Send</button>
+      </form>
+    </aside>
+  )
+}
+
+function Room({ url, token, title, joinUrl, conversationId, onLeave, defaultVideo, name, onCopy }) {
   const [choices, setChoices] = useState(null)
+  const [chatOpen, setChatOpen] = useState(false)
   if (!choices) {
     return (
       <div className="prejoin" data-lk-theme="default">
@@ -19,7 +66,9 @@ function Room({ url, token, title, joinUrl, onLeave, defaultVideo, name, onCopy 
           <p className="muted">Check your camera and microphone, then join.</p>
           <PreJoin defaults={{ username: name, videoEnabled: defaultVideo, audioEnabled: true }} onSubmit={setChoices}
             joinLabel="Join now" micLabel="Microphone" camLabel="Camera" userLabel="Your name" persistUserChoices />
-          <button className="btn ghost" onClick={onLeave}><ArrowLeft size={16} /> Back</button>
+          <div className="prejoin-actions">
+            <button className="btn danger-outline" onClick={onLeave}><PhoneOff size={16} /> End call</button>
+          </div>
         </div>
       </div>
     )
@@ -28,7 +77,10 @@ function Room({ url, token, title, joinUrl, onLeave, defaultVideo, name, onCopy 
     <div className="meeting-wrap" data-lk-theme="default">
       <div className="meeting-bar">
         <div className="row gap"><Logo size={22} dark /><b>{title}</b></div>
+      <div className="row gap-sm">
+        {conversationId && <button className="btn sm dark" type="button" onClick={() => setChatOpen((open) => !open)}><MessageSquare size={14} /> Chat</button>}
         {joinUrl && <button className="btn sm dark" onClick={onCopy}><Copy size={14} /> Copy invite link</button>}
+      </div>
       </div>
       <LiveKitRoom serverUrl={url} token={token} connect video={choices.videoEnabled} audio={choices.audioEnabled}
         options={{ adaptiveStream: true, dynacast: true, videoCaptureDefaults: { deviceId: choices.videoDeviceId || undefined }, audioCaptureDefaults: { deviceId: choices.audioDeviceId || undefined } }}
@@ -36,6 +88,7 @@ function Room({ url, token, title, joinUrl, onLeave, defaultVideo, name, onCopy 
         <VideoConference />
         <RoomAudioRenderer />
       </LiveKitRoom>
+    {chatOpen && conversationId && <InCallChat conversationId={conversationId} onClose={() => setChatOpen(false)} />}
     </div>
   )
 }
@@ -60,7 +113,7 @@ export default function Meeting() {
   if (!data) return <Spinner label="Connecting…" />
   return (
     <div className="meeting-page">
-      <Room url={data.url} token={data.token} title={data.meeting.title} joinUrl={data.meeting.join_url} name={user.name}
+      <Room url={data.url} token={data.token} title={data.meeting.title} joinUrl={data.meeting.join_url} conversationId={data.meeting.conversation_id} name={user.name}
         defaultVideo={params.get('video') !== '0'} onLeave={leave}
         onCopy={() => { copyText(data.meeting.join_url).then((ok) => toast(ok ? 'Invite link copied. Anyone with it can ask to join.' : 'Couldn\u2019t copy automatically \u2014 select the text and press Ctrl+C.', ok ? 'info' : 'error')) }} />
     </div>

@@ -53,7 +53,76 @@ export function Login() {
         <button className="btn primary lg block" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
       <p className="auth-alt">New to Ackord? <Link to="/signup">Create your organisation</Link></p>
-      <p className="auth-alt muted small">Forgot your password? Ask your Ackord admin to reset it.</p>
+      <p className="auth-alt muted small"><Link to="/forgot-password">Forgot password?</Link></p>
+    </AuthCard>
+  )
+}
+
+export function ForgotPassword() {
+  const [email, setEmail] = useState('')
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const r = await post('/api/auth/forgot-password', { email })
+      setMessage(r.message)
+    } catch (er) {
+      setError(er.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <AuthCard title="Forgot password?" sub="Enter your work email to receive a reset link.">
+      <form onSubmit={submit} className="stack">
+        <Field label="Email"><input type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" /></Field>
+        {message && <div className="form-success">{message}</div>}
+        {error && <div className="form-error">{error}</div>}
+        <button className="btn primary lg block" disabled={busy}>{busy ? 'Sending…' : 'Send reset link'}</button>
+      </form>
+      <p className="auth-alt"><Link to="/login">Back to sign in</Link></p>
+    </AuthCard>
+  )
+}
+
+export function ResetPassword() {
+  const { token } = useParams()
+  const nav = useNavigate()
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const reset = async (e) => {
+    e.preventDefault()
+    setError('')
+    if (password !== confirm) {
+      setError('Passwords do not match.')
+      return
+    }
+    setBusy(true)
+    try {
+      await post('/api/auth/reset-password', { token, password })
+      nav('/login', { replace: true, state: { passwordReset: true } })
+    } catch (er) {
+      setError(er.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <AuthCard title="Reset password" sub="Choose a new password for your account.">
+      <form onSubmit={reset} className="stack">
+        <Field label="New password" hint="At least 8 characters"><input type="password" required minLength={8} autoFocus value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+        <Field label="Confirm password"><input type="password" required minLength={8} value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
+        {error && <div className="form-error">{error}</div>}
+        <button className="btn primary lg block" disabled={busy}>{busy ? 'Resetting…' : 'Reset password'}</button>
+      </form>
+      <p className="auth-alt"><Link to="/login">Back to sign in</Link></p>
     </AuthCard>
   )
 }

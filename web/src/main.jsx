@@ -4,7 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AppProvider, useApp } from './store'
 import Shell from './components/Shell'
 import { Spinner, Toasts } from './components/ui'
-import { AcceptInvite, Login, Signup } from './pages/Auth'
+import { AcceptInvite, ForgotPassword, Login, ResetPassword, Signup } from './pages/Auth'
 import Activity from './pages/Activity'
 import Chat from './pages/Chat'
 import Teams from './pages/Teams'
@@ -38,6 +38,8 @@ function App() {
       <Routes>
         <Route path="/login" element={<Public><Login /></Public>} />
         <Route path="/signup" element={<Public><Signup /></Public>} />
+        <Route path="/forgot-password" element={<Public><ForgotPassword /></Public>} />
+        <Route path="/reset-password/:token" element={<Public><ResetPassword /></Public>} />
         <Route path="/invite/:token" element={<Public><AcceptInvite /></Public>} />
         <Route path="/join/:code" element={<GuestJoin />} />
         <Route path="/app/meet/:id" element={<Private><Meeting /></Private>} />
