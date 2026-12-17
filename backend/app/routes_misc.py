@@ -1,3 +1,4 @@
+import re
 import secrets
 from datetime import datetime, timedelta
 
@@ -8,8 +9,8 @@ from .common import (admin_required, audit, auth_required, body, can_access_chan
                      conv_dict, emit_users, err, hash_password, message_dict)
 from .extensions import db
 from .models import (Attachment, AuditLog, Channel, Conversation, ConversationMember, Invite, Meeting,
-                     Message, Notification, Team, TeamMember, Tenant, User, iso)
-from .push import send_email
+                     Message, Notification, SmtpConfiguration, Team, TeamMember, Tenant, User, iso)
+from .push import encrypt_smtp_password, send_email
 
 bp = Blueprint("misc", __name__, url_prefix="/api")
 
@@ -206,7 +207,8 @@ def admin_overview():
         "storage_bytes": int(storage or 0),
         "rtc_configured": bool(current_app.config["LIVEKIT_URL"]),
         "ai_configured": bool(current_app.config["ANTHROPIC_API_KEY"]),
-        "email_configured": bool(current_app.config["SMTP_HOST"]),
+        "email_configured": bool(current_app.config["SMTP_HOST"])
+        or db.session.get(SmtpConfiguration, tid) is not None,
     })
 
 
@@ -228,6 +230,87 @@ def admin_tenant():
     db.session.commit()
     emit_users([u.id for u in User.query.filter_by(tenant_id=t.id)], "tenant", t.to_dict())
     return jsonify(t.to_dict())
+
+
+def _smtp_response(config):
+    stored = db.session.get(SmtpConfiguration, g.user.tenant_id)
+    if stored:
+        return {
+            "host": stored.host, "port": stored.port, "username": stored.username or "",
+            "from_address": stored.from_address, "security": stored.security,
+            "configured": True, "password_configured": bool(stored.password_encrypted),
+            "using_environment": False,
+        }
+    return {
+        "host": config.get("SMTP_HOST", ""), "port": config.get("SMTP_PORT", 587),
+        "username": config.get("SMTP_USER", ""), "from_address": config.get("SMTP_FROM", ""),
+        "security": "starttls", "configured": bool(config.get("SMTP_HOST")),
+        "password_configured": bool(config.get("SMTP_PASSWORD")),
+        "using_environment": bool(config.get("SMTP_HOST")),
+    }
+
+
+@bp.get("/admin/smtp")
+@admin_required
+def admin_smtp():
+    return jsonify(_smtp_response(current_app.config))
+
+
+@bp.patch("/admin/smtp")
+@admin_required
+def admin_update_smtp():
+    d = body()
+    host = (d.get("host") or "").strip()
+    if not host:
+        stored = db.session.get(SmtpConfiguration, g.user.tenant_id)
+        if stored:
+            db.session.delete(stored)
+        audit("smtp.update", "SMTP configuration removed")
+        db.session.commit()
+        return jsonify(_smtp_response(current_app.config))
+
+    try:
+        port = int(d.get("port", 587))
+    except (TypeError, ValueError):
+        return err("SMTP port must be a number.")
+    if not 1 <= port <= 65535:
+        return err("SMTP port must be between 1 and 65535.")
+    security = d.get("security", "starttls")
+    if security not in ("starttls", "ssl", "none"):
+        return err("Choose STARTTLS, SSL, or no encryption for SMTP.")
+    from_address = (d.get("from_address") or "").strip()
+    if not from_address:
+        return err("Enter the sender email address.")
+
+    stored = db.session.get(SmtpConfiguration, g.user.tenant_id)
+    if not stored:
+        stored = SmtpConfiguration(tenant_id=g.user.tenant_id, from_address=from_address, host=host)
+        db.session.add(stored)
+    stored.host = host[:255]
+    stored.port = port
+    stored.username = (d.get("username") or "").strip()[:255] or None
+    stored.from_address = from_address[:255]
+    stored.security = security
+    if d.get("clear_password"):
+        stored.password_encrypted = None
+    elif d.get("password"):
+        stored.password_encrypted = encrypt_smtp_password(d["password"])
+    audit("smtp.update", "SMTP configuration updated")
+    db.session.commit()
+    return jsonify(_smtp_response(current_app.config))
+
+
+@bp.post("/admin/smtp/test")
+@admin_required
+def admin_test_smtp():
+    email = (body().get("email") or "").strip()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        return err("Enter a valid email address for the test message.")
+    sent = send_email(email, "Ackord SMTP test", "Your SMTP settings are working.",
+                      tenant_id=g.user.tenant_id)
+    if not sent:
+        return err("The test email could not be sent. Check the SMTP settings and server logs.", 502)
+    return jsonify({"ok": True})
 
 
 @bp.get("/admin/users")
@@ -272,7 +355,8 @@ def admin_add_user():
     t = db.session.get(Tenant, g.user.tenant_id)
     send_email(email, f"Your Ackord account at {t.name}",
                f"Hi {name},\n\n{g.user.name} created an Ackord account for you.\n\nSign in at: {current_app.config['PUBLIC_WEB_URL']}\n"
-               f"Email: {email}\nTemporary password: {temp}\n\nPlease change your password in Settings after signing in.\n\n— Ackord by AcknowledgerFirst")
+               f"Email: {email}\nTemporary password: {temp}\n\nPlease change your password in Settings after signing in.\n\n— Ackord by AcknowledgerFirst",
+               tenant_id=g.user.tenant_id)
     emit_users([x.id for x in User.query.filter_by(tenant_id=t.id)], "presence", {"user_id": u.id, "presence": "offline"})
     return jsonify({"user": u.to_dict(), "temp_password": temp})
 
@@ -299,7 +383,8 @@ def admin_invite():
         link = f"{base}/invite/{inv.token}"
         sent = send_email(e, f"{g.user.name} invited you to {t.name} on Ackord",
                           f"Hi,\n\n{g.user.name} invited you to join {t.name} on Ackord.\n\n"
-                          f"Accept your invite: {link}\n\nThis link expires in 14 days.\n\n— Ackord by AcknowledgerFirst")
+                          f"Accept your invite: {link}\n\nThis link expires in 14 days.\n\n— Ackord by AcknowledgerFirst",
+                          tenant_id=t.id)
         out.append({"email": e, "link": link, "emailed": sent})
     audit("user.invite", ", ".join(x["email"] for x in out))
     db.session.commit()

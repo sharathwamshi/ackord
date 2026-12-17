@@ -170,7 +170,8 @@ def create_meeting():
         if email:
             send_email(email, f"Invitation: {title}",
                        f"{g.user.name} invited you to \"{title}\".\n\nWhen: {start.strftime('%A %d %B %Y, %H:%M')} UTC\n"
-                       f"Join: {url}\n\n{d.get('description') or ''}\n\n— Ackord by AcknowledgerFirst")
+                       f"Join: {url}\n\n{d.get('description') or ''}\n\n— Ackord by AcknowledgerFirst",
+                       tenant_id=g.user.tenant_id)
     emit_users(ids, "meetings:changed", {})
     return jsonify(meeting_dict(m, g.user))
 

@@ -68,7 +68,9 @@ Updates keep `.env`, the database and uploads, take a backup first, and only eve
 | Feature | Setting |
 | --- | --- |
 | AI assistant | `ANTHROPIC_API_KEY` |
-| Email invites and meeting invitations | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` |
+| Email invites and meeting invitations | Configure SMTP in Admin → Settings; server `SMTP_*` values remain as the fallback |
+
+Organization SMTP passwords are encrypted with the server `SECRET_KEY`. Keep that key stable; changing it makes saved SMTP passwords unreadable. To migrate an existing database manually, apply `backend/migrations/2026_12_17_add_smtp_configurations.sql`.
 
 ---
 
@@ -90,7 +92,7 @@ The app signs in to `https://ackord.acknowledgerfirst.com` by default (`mobile/a
 
 ## 4. Local test on a Windows PC
 
-1. XAMPP: start MySQL, import `backend/ackord_schema.sql` in phpMyAdmin.
+1. XAMPP: start MySQL, import `backend/ackord_schema.sql` in phpMyAdmin. For an existing database, apply `backend/migrations/2026_12_17_add_smtp_configurations.sql`.
 2. `cd backend`, `pip install -r requirements.txt`, `copy .env.example .env`, set `DATABASE_URL=mysql+pymysql://root:@localhost:3306/ackord?charset=utf8mb4` and `PUBLIC_WEB_URL=http://localhost:5000`.
 3. `python run.py` → open http://localhost:5000
 

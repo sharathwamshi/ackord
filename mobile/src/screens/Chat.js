@@ -130,9 +130,10 @@ export function Conversation({ route, navigation }) {
   if (msgs === null) return <Loading />
   return (
     <Screen>
-      <FlatList ref={listRef} data={[...msgs].reverse()} inverted keyExtractor={(m) => String(m.id)}
+      <FlatList ref={listRef} data={msgs} keyExtractor={(m) => String(m.id)}
         renderItem={({ item }) => <MessageRow m={item} navigation={navigation} bubble />}
-        ListEmptyComponent={<View style={{ transform: [{ scaleY: -1 }] }}><Empty title="Say hello 👋" text="This is the beginning of your chat." /></View>}
+        ListEmptyComponent={<Empty title="Say hello 👋" text="This is the beginning of your chat." />}
+        onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
         contentContainerStyle={{ paddingVertical: 8 }} />
       {typing ? <Text style={[s.sub, { paddingHorizontal: 16, paddingBottom: 4, fontStyle: 'italic' }]}>{typing}</Text> : null}
       <Composer target={{ conversation_id: id }} members={conv ? conv.members.map((m) => m.id) : undefined} />
