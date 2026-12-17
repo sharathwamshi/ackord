@@ -93,3 +93,17 @@ The app signs in to `https://ackord.acknowledgerfirst.com` by default (`mobile/a
 1. XAMPP: start MySQL, import `backend/ackord_schema.sql` in phpMyAdmin.
 2. `cd backend`, `pip install -r requirements.txt`, `copy .env.example .env`, set `DATABASE_URL=mysql+pymysql://root:@localhost:3306/ackord?charset=utf8mb4` and `PUBLIC_WEB_URL=http://localhost:5000`.
 3. `python run.py` → open http://localhost:5000
+
+## 5. Jenkins CI
+
+The root `Jenkinsfile` installs the backend Python requirements and web npm
+dependencies, builds the web app, then runs the isolated Cypress E2E suite.
+The Jenkins agent needs Node.js/npm and Python available on `PATH`; the Cypress
+suite uses its bundled headless Electron browser. Test screenshots and videos
+are archived as build artifacts.
+
+Create a Jenkins Pipeline or Multibranch Pipeline pointed at this GitHub
+repository and enable GitHub webhooks/branch scanning as appropriate. This
+pipeline is CI-only: no deployment target or deployment credentials are
+configured. Add a gated deployment stage only after the staging/production
+target and credential IDs are agreed.

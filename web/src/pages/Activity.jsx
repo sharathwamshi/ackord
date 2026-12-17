@@ -19,16 +19,46 @@ export function openLink(nav, link) {
 }
 
 export default function Activity() {
-  const { on, setBadges } = useApp()
+  const { on, setBadges, toast } = useApp()
   const nav = useNavigate()
   const [list, setList] = useState(null)
   const [filter, setFilter] = useState('all')
-  const load = useCallback(() => get('/api/notifications').then(setList).catch(() => setList([])), [])
+  const [error, setError] = useState('')
+  const [markingAll, setMarkingAll] = useState(false)
+  const load = useCallback(async () => {
+    setError('')
+    setList(null)
+    try {
+      setList(await get('/api/notifications'))
+    } catch (e) {
+      setError(e.message || 'Could not load activity. Please try again.')
+    }
+  }, [])
   useEffect(() => { load() }, [load])
   useEffect(() => on('notification', load), [on, load])
-  const markAll = async () => { await post('/api/notifications/read'); setBadges((b) => ({ ...b, activity: 0 })); load() }
+  const markAll = async () => {
+    if (markingAll) return
+    setMarkingAll(true)
+    try {
+      await post('/api/notifications/read')
+      setBadges((b) => ({ ...b, activity: 0 }))
+      await load()
+    } catch (e) {
+      toast(e.message, 'error')
+    } finally {
+      setMarkingAll(false)
+    }
+  }
   const open = async (n) => {
-    if (!n.read) { post('/api/notifications/read', { ids: [n.id] }); setBadges((b) => ({ ...b, activity: Math.max(0, b.activity - 1) })) }
+    if (!n.read) {
+      try {
+        await post('/api/notifications/read', { ids: [n.id] })
+        setList((current) => current?.map((item) => item.id === n.id ? { ...item, read: true } : item))
+        setBadges((b) => ({ ...b, activity: Math.max(0, b.activity - 1) }))
+      } catch (e) {
+        toast(e.message, 'error')
+      }
+    }
     openLink(nav, n.link)
   }
   const shown = (list || []).filter((n) => filter === 'all' || (filter === 'unread' ? !n.read : n.kind === filter))
@@ -41,11 +71,18 @@ export default function Activity() {
             <option value="all">All</option><option value="unread">Unread</option><option value="mention">Mentions</option>
             <option value="reply">Replies</option><option value="reaction">Reactions</option><option value="meeting">Meetings</option>
           </select>
-          <button className="btn sm" onClick={markAll}><CheckCheck size={14} /> Mark all read</button>
+          <button className="btn sm" onClick={markAll} disabled={markingAll}>
+            <CheckCheck size={14} /> {markingAll ? 'Marking…' : 'Mark all read'}
+          </button>
         </div>
       </div>
       <div className="scroll">
-        {list === null ? <Spinner /> : shown.length === 0
+        {error ? (
+          <div className="form-error activity-error" role="alert">
+            <span>{error}</span>
+            <button className="btn sm" onClick={load}>Try again</button>
+          </div>
+        ) : list === null ? <Spinner /> : shown.length === 0
           ? <Empty icon={Bell} title="You're all caught up" text="Mentions, replies, reactions and invitations show up here." />
           : shown.map((n) => {
             const I = ICON[n.kind] || Bell
