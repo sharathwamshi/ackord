@@ -59,9 +59,35 @@ Production address: **https://ackord.acknowledgerfirst.com**
 | Live logs | `sudo journalctl -u ackord -f` |
 | Restart after editing `.env` | `sudo systemctl restart ackord` |
 | Back up now | `sudo /opt/ackord/deploy/backup.sh` |
-| Update to a new version | unzip the new version to e.g. `~/ackord-new`, then `sudo bash /opt/ackord/deploy/update.sh ~/ackord-new` |
+| Update to a new version | in your git checkout: `git pull && sudo bash deploy/deploy.sh` (see below) |
 
 Updates keep `.env`, the database and uploads, take a backup first, and only ever **add** database tables.
+
+### Updating from git (`deploy/deploy.sh`)
+
+Keep a git checkout of this repo on the server (for example `~/ackord`), then for every update:
+
+```
+cd ~/ackord
+git pull
+sudo bash deploy/deploy.sh          # or: sudo bash deploy/deploy.sh --pull
+```
+
+The script reads the install location, port, Python environment and service user from
+`/etc/systemd/system/ackord.service`, so it works wherever Ackord was installed. It then:
+
+1. checks the new code compiles and refuses SQL migrations that would delete data (`DROP`, `TRUNCATE`, `DELETE FROM`)
+2. rebuilds the web app if `web/src` is newer than `web/dist` and Node.js 20+ is installed (built outside the checkout, so `git pull` stays clean)
+3. backs up the database, uploads, `.env` and the current code (`/var/backups/ackord`)
+4. applies `backend/ackord_schema.sql` and every new file in `backend/migrations/` exactly once (recorded in the `ackord_migrations` table)
+5. installs Python packages, copies the code (keeps `.env` and uploads), updates the nginx site only if its template changed
+6. restarts Ackord and checks `/api/health`; if the new version doesn't start, the previous code is restored automatically
+
+Options: `--pull`, `--skip-build`, `--skip-nginx`, `--yes`. Log: `/var/log/ackord-deploy.log`.
+
+**Database changes:** add a new file to `backend/migrations/` named `YYYY_MM_DD_what_it_does.sql`, using
+`CREATE TABLE IF NOT EXISTS` / `ALTER TABLE … ADD COLUMN`. Never edit a migration that has already been deployed;
+add a new one. New tables should also be added to `backend/ackord_schema.sql` for fresh installs.
 
 ### Optional services (edit `/opt/ackord/backend/.env`, then restart)
 
