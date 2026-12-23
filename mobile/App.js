@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react'
-import { Modal, Pressable, Text, View } from 'react-native'
+import React, { useEffect, useRef, useState } from 'react'
+import { DeviceEventEmitter, Modal, Pressable, Text, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
@@ -106,9 +106,14 @@ function Main() {
 }
 
 export default function App() {
+  const [appKey, setAppKey] = useState(0)
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('app:restart', () => setAppKey((k) => k + 1))
+    return () => sub.remove()
+  }, [])
   return (
     <SafeAreaProvider>
-      <AppProvider>
+      <AppProvider key={appKey}>
         <StatusBar style="dark" />
         <Main />
       </AppProvider>

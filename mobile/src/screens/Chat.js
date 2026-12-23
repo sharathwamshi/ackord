@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, FlatList, Pressable, RefreshControl, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Alert, DeviceEventEmitter, FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { get, post } from '../api'
 import { useApp } from '../store'
+import { usePull } from '../pull'
 import { Avatar, Button, C, Empty, Loading, s, timeShort } from '../ui'
 import { Composer, MessageRow, Screen } from '../messages'
 
 export function ChatList({ navigation }) {
-  const { on, user } = useApp()
+  const { on, user, refreshAll } = useApp()
   const [list, setList] = useState(null)
   const [q, setQ] = useState('')
-  const load = useCallback(() => get('/api/conversations').then(setList).catch(() => setList([])), [])
+  const load = useCallback(() => get('/api/conversations').then(setList).catch(() => setList((l) => l || [])), [])
+  const pull = usePull(async () => { await load(); await refreshAll() })
+  useEffect(() => { const sub = DeviceEventEmitter.addListener('app:refresh', load); return () => sub.remove() }, [load])
   useFocusEffect(useCallback(() => { load() }, [load]))
   useEffect(() => {
     const offs = [on('message:new', (m) => m.conversation_id && load()), on('conversations:changed', load), on('read', load)]
@@ -25,7 +28,7 @@ export function ChatList({ navigation }) {
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <TextInput value={q} onChangeText={setQ} placeholder="Search chats" placeholderTextColor={C.text3}
         style={{ margin: 12, backgroundColor: '#ECEEF4', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 15 }} />
-      <FlatList data={shown} keyExtractor={(c) => String(c.id)} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />}
+      <FlatList data={shown} keyExtractor={(c) => String(c.id)} refreshControl={pull}
         ListEmptyComponent={<Empty title="No chats yet" text="Start a chat with anyone in your organisation."><Button title="New chat" onPress={() => navigation.navigate('NewChat')} /></Empty>}
         renderItem={({ item: c }) => {
           const other = c.members.find((m) => m.id !== user.id) || c.members[0]
@@ -53,7 +56,8 @@ export function ChatList({ navigation }) {
 }
 
 export function NewChat({ navigation }) {
-  const { people, user } = useApp()
+  const { people, user, refreshAll } = useApp()
+  const pull = usePull(refreshAll)
   const [q, setQ] = useState('')
   const [sel, setSel] = useState([])
   const list = Object.values(people).filter((p) => p.id !== user.id && (!q || p.name.toLowerCase().includes(q.toLowerCase())))
@@ -67,7 +71,7 @@ export function NewChat({ navigation }) {
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <TextInput value={q} onChangeText={setQ} placeholder="Type a name" autoFocus placeholderTextColor={C.text3}
         style={{ margin: 12, backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 }} />
-      <FlatList data={list} keyExtractor={(p) => String(p.id)} renderItem={({ item: p }) => (
+      <FlatList data={list} keyExtractor={(p) => String(p.id)} refreshControl={pull} renderItem={({ item: p }) => (
         <Pressable style={[s.listRow, sel.includes(p.id) && { backgroundColor: C.brandSoft }]} onPress={() => setSel((x) => (x.includes(p.id) ? x.filter((i) => i !== p.id) : [...x, p.id]))}>
           <Avatar user={p} size={38} presence={p.presence} />
           <View style={{ flex: 1 }}><Text style={s.title}>{p.name}</Text><Text style={s.sub}>{p.title || p.email}</Text></View>
@@ -85,17 +89,25 @@ export function startCall(navigation, body) {
 
 export function Conversation({ route, navigation }) {
   const { id } = route.params
-  const { on, markRead, people, user } = useApp()
+  const { on, markRead, people, user, refreshAll } = useApp()
   const [msgs, setMsgs] = useState(null)
   const [conv, setConv] = useState(null)
   const [typing, setTyping] = useState('')
+  const [reads, setReads] = useState({})
   const listRef = useRef(null)
 
-  useEffect(() => {
-    get(`/api/conversations/${id}`).then(setConv).catch(() => {})
-    get(`/api/conversations/${id}/messages`).then((d) => setMsgs(d.messages)).catch(() => setMsgs([]))
+  const reload = useCallback(() => {
     markRead({ conversation_id: id })
+    return Promise.all([
+      get(`/api/conversations/${id}`).then((c) => { setConv(c); setReads(c.reads || {}) }).catch(() => {}),
+      get(`/api/conversations/${id}/messages`).then((d) => setMsgs(d.messages)).catch(() => setMsgs((l) => l || [])),
+    ])
   }, [id, markRead])
+  const nearBottom = useRef(true)
+  const pull = usePull(async () => { await reload(); await refreshAll() })
+  const [spin, setSpin] = useState(false)
+  const tapRefresh = useCallback(async () => { setSpin(true); try { await reload() } catch (e) { /* ignore */ } setTimeout(() => setSpin(false), 700) }, [reload])
+  useEffect(() => { reload() }, [reload])
   useEffect(() => {
     const up = (m) => {
       if (m.conversation_id !== id) return
@@ -103,7 +115,9 @@ export function Conversation({ route, navigation }) {
       markRead({ conversation_id: id })
     }
     let t
-    const offs = [on('message:new', up), on('message:update', up), on('typing', (d) => {
+    const offs = [on('message:new', up), on('message:update', up), on('conversation:read', (d) => {
+      if (d.conversation_id === id) setReads((r) => ({ ...r, [d.user_id]: d.at }))
+    }), on('typing', (d) => {
       if (d.conversation_id !== id) return
       setTyping(`${d.name} is typing…`); clearTimeout(t); t = setTimeout(() => setTyping(''), 3500)
     })]
@@ -116,6 +130,7 @@ export function Conversation({ route, navigation }) {
       title: (conv && conv.title) || route.params.title || 'Chat',
       headerRight: () => (
         <View style={[s.row, { gap: 18 }]}>
+          <Pressable onPress={tapRefresh} hitSlop={10} style={{ width: 24, alignItems: 'center' }}>{spin ? <ActivityIndicator size="small" color={C.brand} /> : <Text style={{ fontSize: 20 }}>🔄</Text>}</Pressable>
           <Pressable onPress={() => startCall(navigation, { conversation_id: id, video: false })}><Text style={{ fontSize: 20 }}>📞</Text></Pressable>
           <Pressable onPress={() => startCall(navigation, { conversation_id: id, video: true })}><Text style={{ fontSize: 20 }}>📹</Text></Pressable>
         </View>
@@ -125,16 +140,27 @@ export function Conversation({ route, navigation }) {
           {live ? <Text style={s.sub}>{live.status_message || (live.presence === 'offline' ? 'Offline' : live.presence === 'available' ? 'Available' : live.presence)}</Text> : null}</View>
       ),
     })
-  }, [navigation, conv, people, id, route.params.title, user.id])
+  }, [navigation, conv, people, id, route.params.title, user.id, tapRefresh, spin])
 
   if (msgs === null) return <Loading />
+  const others = conv ? conv.members.filter((m) => m.id !== user.id).map((m) => m.id) : []
+  const isSeen = (m) => others.length > 0 && others.every((uid) => reads[uid] && new Date(reads[uid]).getTime() >= new Date(m.created_at).getTime())
   return (
     <Screen>
-      <FlatList ref={listRef} data={msgs} keyExtractor={(m) => String(m.id)}
-        renderItem={({ item }) => <MessageRow m={item} navigation={navigation} bubble />}
-        ListEmptyComponent={<Empty title="Say hello 👋" text="This is the beginning of your chat." />}
-        onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
-        contentContainerStyle={{ paddingVertical: 8 }} />
+      {msgs.length === 0 ? (
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }} refreshControl={pull}>
+          <Empty title="Say hello 👋" text="This is the beginning of your chat." />
+        </ScrollView>
+      ) : (
+        <FlatList ref={listRef} data={msgs} keyExtractor={(m) => String(m.id)}
+          renderItem={({ item }) => <MessageRow m={item} navigation={navigation} bubble seen={isSeen(item)} />}
+          extraData={reads}
+          refreshControl={pull}
+          scrollEventThrottle={100}
+          onScroll={(e) => { const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent; nearBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80 }}
+          onContentSizeChange={() => { if (nearBottom.current && listRef.current) listRef.current.scrollToEnd({ animated: false }) }}
+          contentContainerStyle={{ paddingVertical: 8 }} />
+      )}
       {typing ? <Text style={[s.sub, { paddingHorizontal: 16, paddingBottom: 4, fontStyle: 'italic' }]}>{typing}</Text> : null}
       <Composer target={{ conversation_id: id }} members={conv ? conv.members.map((m) => m.id) : undefined} />
     </Screen>

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { AppState, Platform } from 'react-native'
+import { AppState, DeviceEventEmitter, Platform } from 'react-native'
 import { io } from 'socket.io-client'
 import * as Notifications from 'expo-notifications'
 import * as Device from 'expo-device'
@@ -63,7 +63,7 @@ export function AppProvider({ children }) {
     refreshPeople(); refreshBadges(); registerPush()
     const s = io(getServer(), { auth: { token: getToken() }, transports: ['websocket'] })
     sock.current = s
-    ;['message:new', 'message:update', 'typing', 'teams:changed', 'conversations:changed', 'meetings:changed', 'notification', 'read']
+    ;['message:new', 'message:update', 'typing', 'teams:changed', 'conversations:changed', 'meetings:changed', 'notification', 'read', 'conversation:read']
       .forEach((ev) => s.on(ev, (d) => { fire(ev, d); if (ev !== 'typing') refreshBadges() }))
     s.on('presence', (d) => setPeople((p) => (p[d.user_id] ? { ...p, [d.user_id]: { ...p[d.user_id], presence: d.presence, status_message: d.status_message } } : p)))
     s.on('call:incoming', setIncomingCall)
@@ -79,12 +79,13 @@ export function AppProvider({ children }) {
     await setToken(''); sock.current && sock.current.disconnect(); setSession(null)
   }, [])
   const emit = useCallback((ev, d) => sock.current && sock.current.emit(ev, d), [])
+  const refreshAll = useCallback(() => Promise.all([refreshPeople(), refreshBadges()]).then(() => { DeviceEventEmitter.emit('app:refresh') }), [refreshPeople, refreshBadges])
   const markRead = useCallback((t) => post('/api/read', t).then(refreshBadges).catch(() => {}), [refreshBadges])
   const updateUser = useCallback((u) => setSession((x) => ({ ...x, user: { ...x.user, ...u } })), [])
 
   const value = useMemo(() => ({
     session, user: session && session.user, tenant: session && session.tenant, booting, login, logout, people,
-    badges, refreshBadges, on, emit, markRead, updateUser, incomingCall, setIncomingCall,
-  }), [session, booting, login, logout, people, badges, refreshBadges, on, emit, markRead, updateUser, incomingCall])
+    badges, refreshBadges, refreshAll, on, emit, markRead, updateUser, incomingCall, setIncomingCall,
+  }), [session, booting, login, logout, people, badges, refreshBadges, refreshAll, on, emit, markRead, updateUser, incomingCall])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

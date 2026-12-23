@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import * as DocumentPicker from 'expo-document-picker'
 import * as ImagePicker from 'expo-image-picker'
 import { api, fileUrl, get, patch, post, upload } from './api'
@@ -7,6 +7,8 @@ import { useApp } from './store'
 import { Avatar, C, s, timeShort } from './ui'
 
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏']
+const EMOJI = ['😀', '😄', '😊', '😉', '😍', '🤩', '😎', '🤔', '😅', '😂', '🙂', '🙃', '😴', '😢', '😮', '😡',
+  '👍', '👎', '👏', '🙌', '🙏', '💪', '👌', '✌️', '🤝', '👋', '❤️', '🔥', '🎉', '✅', '❌', '⭐', '💡', '📌', '🚀', '☕']
 
 export function MessageText({ text, mine }) {
   const { people } = useApp()
@@ -34,8 +36,11 @@ export function MeetingCard({ id, navigation }) {
   useEffect(() => { get(`/api/meetings/${id}`).then(setM).catch(() => {}) }, [id])
   if (!m) return null
   return (
-    <View style={[s.row, { backgroundColor: C.surface, borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 10, marginTop: 6, gap: 10 }]}>
-      <View style={{ flex: 1 }}><Text style={s.title}>{m.title}</Text><Text style={s.sub}>{m.is_call ? 'Call' : timeShort(m.start_at)}</Text></View>
+    <View style={[s.row, { backgroundColor: C.surface, borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 10, marginTop: 6, gap: 10, minWidth: 230, alignItems: 'center' }]}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.title} numberOfLines={2} ellipsizeMode="tail">{m.title}</Text>
+        <Text style={s.sub}>{m.is_call ? 'Call' : timeShort(m.start_at)}</Text>
+      </View>
       <Pressable onPress={() => navigation.navigate('Meeting', { id: m.id })} style={{ backgroundColor: C.brand, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
         <Text style={{ color: '#fff', fontWeight: '600' }}>Join</Text>
       </Pressable>
@@ -43,7 +48,7 @@ export function MeetingCard({ id, navigation }) {
   )
 }
 
-export function MessageRow({ m, navigation, bubble, onReply }) {
+export function MessageRow({ m, navigation, bubble, onReply, seen }) {
   const { user } = useApp()
   const mine = m.sender && m.sender.id === user.id
   const meetingIds = [...(m.body || '').matchAll(/\[meeting:(\d+)\]/g)].map((x) => x[1])
@@ -74,6 +79,7 @@ export function MessageRow({ m, navigation, bubble, onReply }) {
         <View style={[s.row, { gap: 6, marginBottom: 2 }]}>
           {!right && <Text style={{ fontWeight: '600', fontSize: 13, color: C.text }}>{m.sender.name}</Text>}
           <Text style={{ fontSize: 11, color: C.text3 }}>{timeShort(m.created_at)}{m.edited ? ' · Edited' : ''}</Text>
+          {bubble && mine && !m.deleted ? <Text style={{ fontSize: 12, fontWeight: '700', color: seen ? '#34B7F1' : C.text3 }}>{seen ? '✓✓' : '✓'}</Text> : null}
           {m.important && <Text style={{ fontSize: 11, color: C.danger, fontWeight: '700' }}>IMPORTANT</Text>}
         </View>
         <View style={bubble ? { backgroundColor: right ? C.brandSoft : C.surface, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 7 } : null}>
@@ -112,34 +118,44 @@ export function Composer({ target, parentId, onSent, placeholder = 'Type a messa
     if (text.includes('@Everyone')) ids.push('all')
     return ids
   }
-  const attach = () => Alert.alert('Attach', undefined, [
-    { text: 'Photo or video', onPress: async () => {
-      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.8 })
-      if (!r.canceled) for (const a of r.assets) { try { setFiles((x) => [...x, null]); const up = await upload(a, target); setFiles((x) => [...x.filter(Boolean), up]) } catch (e) { Alert.alert(e.message); setFiles((x) => x.filter(Boolean)) } }
-    } },
-    { text: 'Take a photo', onPress: async () => {
-      const p = await ImagePicker.requestCameraPermissionsAsync(); if (!p.granted) return
-      const r = await ImagePicker.launchCameraAsync({ quality: 0.8 })
-      if (!r.canceled) { try { const up = await upload(r.assets[0], target); setFiles((x) => [...x, up]) } catch (e) { Alert.alert(e.message) } }
-    } },
-    { text: 'Document', onPress: async () => {
-      const r = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true })
-      if (!r.canceled) for (const a of r.assets) { try { const up = await upload(a, target); setFiles((x) => [...x, up]) } catch (e) { Alert.alert(e.message) } }
-    } },
-    { text: 'Cancel', style: 'cancel' },
-  ])
+  const [menu, setMenu] = useState(null) // null | 'main' | 'emoji'
+  const [important, setImportant] = useState(false)
+  const pickPhoto = async () => {
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.8 })
+    if (!r.canceled) for (const a of r.assets) { try { setFiles((x) => [...x, null]); const up = await upload(a, target); setFiles((x) => [...x.filter(Boolean), up]) } catch (e) { Alert.alert(e.message); setFiles((x) => x.filter(Boolean)) } }
+  }
+  const takePhoto = async () => {
+    const p = await ImagePicker.requestCameraPermissionsAsync(); if (!p.granted) return
+    const r = await ImagePicker.launchCameraAsync({ quality: 0.8 })
+    if (!r.canceled) { try { const up = await upload(r.assets[0], target); setFiles((x) => [...x, up]) } catch (e) { Alert.alert(e.message) } }
+  }
+  const pickDoc = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true })
+    if (!r.canceled) for (const a of r.assets) { try { const up = await upload(a, target); setFiles((x) => [...x, up]) } catch (e) { Alert.alert(e.message) } }
+  }
+  const attach = () => setMenu('main')
+  const later = (fn) => { setMenu(null); setTimeout(fn, 350) }
+  const menuItems = [
+    ['📷', 'Photo or video', () => later(pickPhoto)],
+    ['📸', 'Take a photo', () => later(takePhoto)],
+    ['📄', 'Document', () => later(pickDoc)],
+    ['😊', 'Emoji', () => setMenu('emoji')],
+    ['@', 'Mention someone', () => { setMenu(null); setText((x) => x + (x && !x.endsWith(' ') ? ' @' : '@')) }],
+    ['❗', important ? 'Remove important mark' : 'Mark as important', () => { setMenu(null); setImportant((x) => !x) }],
+  ]
   const send = async () => {
     const ready = files.filter(Boolean)
     if (busy || (!text.trim() && !ready.length)) return
     setBusy(true)
     const path = target.channel_id ? `/api/channels/${target.channel_id}/messages` : `/api/conversations/${target.conversation_id}/messages`
     try {
-      const m = await post(path, { body: text, parent_id: parentId, file_ids: ready.map((f) => f.id), mention_ids: mentionIds() })
-      setText(''); setFiles([]); onSent && onSent(m)
+      const m = await post(path, { body: text, parent_id: parentId, file_ids: ready.map((f) => f.id), mention_ids: mentionIds(), important })
+      setText(''); setFiles([]); setImportant(false); onSent && onSent(m)
     } catch (e) { Alert.alert('Not sent', e.message) } finally { setBusy(false) }
   }
   return (
     <View style={{ borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface, paddingHorizontal: 8, paddingVertical: 6 }}>
+      {important && <Text style={{ color: C.danger, fontWeight: '700', fontSize: 12, marginBottom: 4, marginLeft: 6 }} onPress={() => setImportant(false)}>❗ Marked as important · tap to remove</Text>}
       {files.length > 0 && <Text style={[s.sub, { marginBottom: 4, marginLeft: 6 }]}>{files.map((f) => (f ? '📎 ' + f.filename : 'Uploading…')).join('   ')}</Text>}
       <View style={[s.row, { gap: 6 }]}>
         <Pressable onPress={attach} style={{ padding: 8 }}><Text style={{ fontSize: 22, color: C.text2 }}>＋</Text></Pressable>
@@ -150,6 +166,26 @@ export function Composer({ target, parentId, onSent, placeholder = 'Type a messa
           <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700' }}>➤</Text>
         </Pressable>
       </View>
+      <Modal transparent animationType="slide" visible={!!menu} onRequestClose={() => setMenu(null)}>
+        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,.35)', justifyContent: 'flex-end' }} onPress={() => setMenu(null)}>
+          <Pressable onPress={() => {}} style={{ backgroundColor: '#fff', borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 8, paddingBottom: 28 }}>
+            {menu === 'emoji' ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', padding: 6 }}>
+                {EMOJI.map((e) => (
+                  <Pressable key={e} onPress={() => { setText((x) => x + e); setMenu(null) }} style={{ width: '12.5%', alignItems: 'center', paddingVertical: 8 }}>
+                    <Text style={{ fontSize: 26 }}>{e}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : menuItems.map(([icon, label, onPress]) => (
+              <Pressable key={label} onPress={onPress} style={[s.listRow, { gap: 16 }]}>
+                <Text style={{ fontSize: 22, width: 30, textAlign: 'center' }}>{icon}</Text>
+                <Text style={[s.title, { fontWeight: '500' }]}>{label}</Text>
+              </Pressable>
+            ))}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   )
 }
