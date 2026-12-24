@@ -11,14 +11,20 @@ export default function Search() {
   const q = params.get('q') || ''
   const nav = useNavigate()
   const [res, setRes] = useState(null)
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
   const [tab, setTab] = useState('messages')
-  useEffect(() => { setRes(null); get(`/api/search?q=${encodeURIComponent(q)}`).then(setRes).catch(() => setRes({ messages: [], people: [], teams: [], files: [] })) }, [q])
+  useEffect(() => {
+    setRes(null)
+    setError('')
+    get(`/api/search?q=${encodeURIComponent(q)}`).then(setRes).catch((e) => setError(e.message))
+  }, [q, retry])
   const openMsg = (m) => m.channel_id ? nav(`/app/teams/c/${m.channel_id}?msg=${m.root_id}`) : nav(`/app/chat/${m.conversation_id}`)
   const chat = async (id) => { const c = await post('/api/conversations', { user_ids: [id] }); nav(`/app/chat/${c.id}`) }
   return (
     <div className="page narrow">
       <div className="page-head"><h2>Results for “{q}”</h2></div>
-      {res === null ? <Spinner /> : (
+      {error ? <div className="form-error" role="alert">{error} <button className="btn sm" onClick={() => setRetry((count) => count + 1)}>Retry</button></div> : res === null ? <Spinner /> : (
         <>
           <Tabs value={tab} onChange={setTab} tabs={[
             { value: 'messages', label: `Messages (${res.messages.length})` }, { value: 'people', label: `People (${res.people.length})` },

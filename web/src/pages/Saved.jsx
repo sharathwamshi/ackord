@@ -8,12 +8,13 @@ import { timeShort } from '../util'
 
 export default function SavedModal({ onClose }) {
   const [list, setList] = useState(null)
+  const [error, setError] = useState('')
   const nav = useNavigate()
-  useEffect(() => { get('/api/saved').then(setList).catch(() => setList([])) }, [])
+  useEffect(() => { get('/api/saved').then(setList).catch((e) => setError(e.message)) }, [])
   const open = (m) => { onClose(); m.channel_id ? nav(`/app/teams/c/${m.channel_id}?msg=${m.parent_id || m.id}`) : nav(`/app/chat/${m.conversation_id}`) }
   return (
     <Modal title="Saved messages" onClose={onClose} width={620}>
-      {list === null ? <Spinner /> : list.length === 0 ? <Empty icon={Bookmark} title="Nothing saved yet" text="Use ••• › Save on any message to keep it here." /> :
+      {error ? <div className="form-error" role="alert">{error}</div> : list === null ? <Spinner /> : list.length === 0 ? <Empty icon={Bookmark} title="Nothing saved yet" text="Use ••• › Save on any message to keep it here." /> :
         list.map((m) => (
           <button key={m.id} className="search-hit" onClick={() => open(m)}>
             <Avatar user={m.sender} size={30} />

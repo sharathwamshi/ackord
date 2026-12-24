@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { findAvailablePort } from './e2e-ports.js'
 
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repoDir = path.resolve(webDir, '..')
@@ -67,33 +68,59 @@ async function stopChildren() {
 }
 
 async function main() {
+  const cypressArgs = process.argv.slice(2)
+  const serviceOnly = cypressArgs[0] === 'serve'
+  if (serviceOnly) cypressArgs.shift()
+  const mode = cypressArgs[0] === 'open' ? cypressArgs.shift() : 'run'
   const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
-  const backend = start(python, ['run.py'], {
+  const apiPort = Number(process.env.PORT) || await findAvailablePort(5000)
+  const webPort = Number(process.env.VITE_PORT) || await findAvailablePort(5173)
+  const apiUrl = `http://127.0.0.1:${apiPort}`
+  const webUrl = `http://127.0.0.1:${webPort}`
+  start(python, ['run.py'], {
     cwd: path.join(repoDir, 'backend'),
     env: {
       ...process.env,
       DATABASE_URL: `sqlite:///${dbPath}`,
       UPLOAD_DIR: path.join(tempDir, 'uploads'),
-      PUBLIC_WEB_URL: 'http://127.0.0.1:5173',
+      PUBLIC_WEB_URL: webUrl,
       SECRET_KEY: 'ackord-cypress-isolated-test-secret',
-      PORT: '5000',
+      PORT: String(apiPort),
     },
   })
-  const vite = start(process.execPath, [
+  start(process.execPath, [
     path.join(webDir, 'node_modules', 'vite', 'bin', 'vite.js'),
     '--host',
     '127.0.0.1',
-  ], { cwd: webDir, env: process.env })
+  ], {
+    cwd: webDir,
+    env: { ...process.env, API_PORT: String(apiPort), VITE_PORT: String(webPort) },
+  })
 
   await Promise.all([
-    waitFor('http://127.0.0.1:5000/api/health', 'Flask API'),
-    waitFor('http://127.0.0.1:5173', 'Vite frontend'),
+    waitFor(`${apiUrl}/api/health`, 'Flask API'),
+    waitFor(webUrl, 'Vite frontend'),
   ])
 
+  if (serviceOnly) {
+    console.log('E2E services are running. Stop this process to shut them down.')
+    await new Promise((resolve) => {
+      process.once('SIGINT', resolve)
+      process.once('SIGTERM', resolve)
+    })
+    return
+  }
+
   const cypressBin = path.join(webDir, 'node_modules', 'cypress', 'bin', 'cypress')
-  const cypress = start(process.execPath, [cypressBin, 'run', ...process.argv.slice(2)], {
+  const cypress = start(process.execPath, [cypressBin, mode, ...cypressArgs], {
     cwd: webDir,
-    env: { ...process.env, CYPRESS_baseUrl: 'http://127.0.0.1:5173' },
+    env: {
+      ...process.env,
+      ACKORD_E2E_MANAGED: '1',
+      ACKORD_API_BASE_URL: apiUrl,
+      ACKORD_WEB_BASE_URL: webUrl,
+      CYPRESS_baseUrl: webUrl,
+    },
   })
   const exitCode = await new Promise((resolve, reject) => {
     cypress.once('error', reject)

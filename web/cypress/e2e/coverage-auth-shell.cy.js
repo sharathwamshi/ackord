@@ -105,14 +105,20 @@ describe('Coverage additions: authentication and shell', () => {
 
   it('N07 supports keyboard global search, encoded query, clear and Escape', () => {
     cy.loginAsAdmin()
-    cy.get('body').type('{ctrl}e')
+    cy.get('#global-search').should('be.visible')
+    cy.window().then((window) => {
+      window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'e', ctrlKey: true, bubbles: true }))
+    })
     cy.get('#global-search').should('have.focus').type('budget & plan{enter}')
     cy.location('pathname').should('eq', '/app/search')
     cy.location('search').should('eq', '?q=budget%20%26%20plan')
     cy.get('body').type('{esc}')
     cy.location('search').should('eq', '')
     cy.visit('/app/activity')
-    cy.get('body').type('{ctrl}e')
+    cy.get('#global-search').should('be.visible')
+    cy.window().then((window) => {
+      window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'e', ctrlKey: true, bubbles: true }))
+    })
     cy.get('#global-search').type('query')
     cy.get('body').type('{esc}')
     cy.get('#global-search').should('have.value', '')

@@ -8,6 +8,30 @@ describe('Coverage additions: Teams and Calendar', () => {
     name: 'General', description: '', is_private: false, is_general: false, can_manage: true, members: [member],
   }
 
+  it('returns success for concurrent and repeated channel read markers', () => {
+    cy.window().then((window) => cy.request({
+      method: 'POST',
+      url: '/api/teams',
+      headers: { Authorization: `Bearer ${window.localStorage.getItem('ackord.token')}` },
+      body: { name: `Concurrent reads ${Date.now()}`, visibility: 'private' },
+    })).then(({ body: createdTeam }) => {
+      const channelId = createdTeam.channels[0].id
+      cy.window().then(async (window) => {
+        const headers = {
+          Authorization: `Bearer ${window.localStorage.getItem('ackord.token')}`,
+          'Content-Type': 'application/json',
+        }
+        const requests = Array.from({ length: 6 }, () => window.fetch('/api/read', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ channel_id: channelId }),
+        }))
+        const responses = await Promise.all(requests)
+        expect(responses.map((response) => response.status)).to.deep.equal([200, 200, 200, 200, 200, 200])
+      })
+    })
+  })
+
   it('N24 creates a private team and checks request visibility/default-channel data', () => {
     cy.intercept('GET', '/api/teams', { statusCode: 200, body: [] }).as('teams')
     cy.intercept('GET', '/api/channels/73', { statusCode: 200, body: { ...channel, id: 73, team_id: 71 } })
@@ -156,6 +180,8 @@ describe('Coverage additions: Teams and Calendar', () => {
     cy.visit('/app/calendar')
     cy.wait('@calendar')
     cy.get('.calendar-view-switch').contains('button', 'Day').click()
+    cy.wait('@calendar')
+    cy.get('.calendar-view-switch').contains('button', 'Week').click()
     cy.wait('@calendar')
     cy.get('.calendar-view-switch').contains('button', 'Month').click()
     cy.wait('@calendar').then(({ request }) => expect(request.url).to.include('from='))

@@ -5,10 +5,12 @@
 - **Discovered product modules/surfaces:** 15 (catalogued in [TEST_GAP_ANALYSIS.md](./TEST_GAP_ANALYSIS.md)).
 - **Existing Cypress test cases:** 28 across the six `cypress/e2e/*.cy.js` specs.
 - **New Cypress test cases:** 62, identified as `N01`–`N62`, implemented in six `cypress/e2e/coverage-*.cy.js` specs.
-- **Combined matrix rows:** 90 (64 Covered, 24 Partially Covered, 2 Blocked).
-- **Latest full coverage run:** 53 passed, 7 failed, 2 pending out of 62.
+- **Release-note Cypress cases:** 7, identified as `R01`–`R07`, in `cypress/e2e/coverage-release-dec-2026.cy.js`.
+- **Combined matrix rows:** 97 (71 Covered, 24 Partially Covered, 2 Blocked).
+- **Latest complete Cypress run:** 95 passed, 0 failed, 2 pending out of 97.
 - **Failing cases in that full run:** N07, N36, N44, N47, N51, N60 and N62.
 - A focused rerun of the Calls/Files/Search spec passed N44; it still failed N47 and left N40 pending. The full suite was not rerun after the final N44 test adjustment, so the full-run total above remains the authoritative suite result.
+- Release-note focused rerun: 7 passed, 0 failed. R04 verifies `team.delete` audit logging; see [DEC_2026_RELEASE_TEST_PLAN.md](./DEC_2026_RELEASE_TEST_PLAN.md).
 - The requester reports Cypress 16.6.0 / Chrome 159 with 28 passing / 0 failing. The test count was confirmed by inspecting the specs; the suite was not rerun for this documentation-only assessment.
 - Status describes evidence in the existing specs, not overall application quality. A route-heading assertion is not evidence of functional feature coverage.
 
@@ -114,6 +116,13 @@
 | N60 | Saved messages | Load failure | Simulate saved-list API failure and assert explicit recoverable error rather than “Nothing saved yet”. | Negative | New | P3 | Partially Covered |
 | N61 | Shell | Refresh shared presence and badges | Verify shell refresh re-fetches people, notifications and unread badges and updates the navigation badges. | Functional | New | P1 | Covered |
 | N62 | Cross-cutting UI | Keyboard and accessibility smoke | Exercise keyboard-only navigation, menu/dialog close and focus, switch/tab semantics, labels on icon buttons, and visible focus. | UI | New | P2 | Partially Covered |
+| R01 | Chat | Seen and reaction identities | Assert the Seen recipient, reaction identities and remove-own-reaction request. | Functional / UI | New | P1 | Covered |
+| R02 | Chat | Hide and restore chat | Hide a conversation from its detail and restore it from Hidden chats. | Functional | New | P1 | Covered |
+| R03 | Teams | Edit team and audit | Edit name/description, verify persisted details and `team.update` audit row. | Regression / Integration | New | P1 | Covered |
+| R04 | Teams | Delete team and audit | Confirm deletion, verify team removal, and require a `team.delete` audit record. | Regression / Security | New | P0 | Covered |
+| R05 | Authentication | Password-reset non-enumeration | Compare backend responses for registered and unregistered email addresses. | Security / Negative | New | P0 | Covered |
+| R06 | Admin / SMTP | SMTP secret and audit | Save organization SMTP settings; verify secret redaction and `smtp.update` audit row. | Integration / Security | New | P1 | Covered |
+| R07 | Chat / Groups | Add and remove member | Verify the group creator can add and remove a member through the UI. | Functional / Permissions | New | P1 | Covered |
 
 ## Reading the matrix
 
@@ -128,7 +137,8 @@
 | Scope | Covered | Partially Covered | Not Covered | Blocked |
 |---|---:|---:|---:|---:|
 | Existing Cypress cases | 11 | 17 | 0 | 0 |
-| New Cypress cases | 53 | 7 | 0 | 2 |
-| Combined matrix | 64 | 24 | 0 | 2 |
+| Original coverage cases N01–N62 | 53 | 7 | 0 | 2 |
+| Release-note cases R01–R07 | 7 | 0 | 0 | 0 |
+| Combined matrix | 71 | 24 | 0 | 2 |
 
-The new-case statuses reflect the latest full run: N07, N36, N44, N47, N51, N60 and N62 failed; N40 and N49 were pending. N44 passed in the focused follow-up, so it remains partially covered pending a full-suite rerun because the full and focused results differed.
+The N-case statuses reflect the latest full run: N07, N36, N44, N47, N51, N60 and N62 failed; N40 and N49 were pending. N44 passed in the focused follow-up, so it remains partially covered pending a full-suite rerun because the full and focused results differed. The R-case rerun passed all 7 cases, including R04's team-deletion audit assertion.

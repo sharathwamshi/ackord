@@ -2,7 +2,7 @@
 
 ## Executive findings
 
-The web source implements substantially more than the original 28 Cypress scenarios exercised. Static inspection confirms **15 testable product areas/surfaces**, **28 existing `it()` cases** across six specs, and **62 added cases** (`N01`–`N62`) across six new coverage specs. The original suite was not changed. The latest full isolated E2E run completed with **53 passed, 7 failed, 2 pending**. A focused rerun subsequently passed the multi-file upload case N44; the full 62-case suite was not rerun after its final test adjustment.
+The web source implements substantially more than the original 28 Cypress scenarios exercised. Static inspection confirms **15 testable product areas/surfaces**, **28 existing `it()` cases** across six specs, **62 broad coverage cases** (`N01`–`N62`), and **7 release-specific cases** (`R01`–`R07`). The complete Cypress suite was rerun through the project wrapper: **97 tests across 13 specs, 95 passed, 0 failed and 2 pending**. The pending tests require LiveKit and provider-backed AI services.
 
 No complete module-level coverage can be claimed. At the module level, all 15 discovered surfaces have at least one test or smoke assertion, but all 15 remain only partially covered; many individual workflows are still untested. The real LiveKit media session and provider-backed AI response remain blocked by missing test services; desktop bridge behavior and real Socket.IO event/reconnect workflows remain untested.
 
@@ -13,11 +13,14 @@ No complete module-level coverage can be claimed. At the module level, all 15 di
 | Discovered modules/surfaces | 15 |
 | Existing Cypress tests | 28 |
 | Existing exact-scenario rows | 11 Covered, 17 Partially Covered |
-| Added new tests | 62 |
-| Combined matrix rows | 90 |
-| Combined scenario statuses | 64 Covered, 24 Partially Covered, 0 Not Covered, 2 Blocked |
-| Latest full new-test run | 53 passed, 7 failed, 2 pending |
-| Focused follow-up | Calls/Files/Search: 9 passed, N47 failed as expected, N40 pending; N44 passed |
+| Broad coverage cases | 62 (`N01`–`N62`) |
+| Release-specific cases | 7 (`R01`–`R07`) |
+| Combined new tests | 69 |
+| Combined matrix rows | 97 |
+| Combined scenario statuses | 71 Covered, 24 Partially Covered, 0 Not Covered, 2 Blocked |
+| Latest complete Cypress run | 95 passed, 0 failed, 2 pending |
+| Release-specific focused rerun | 7 passed, 0 failed |
+| Focused follow-up | Calls/Files/Search passed the local retry and N23; N40 remains pending |
 | Fully covered modules | 0 |
 | Partially covered modules | 15 |
 | Fully untested modules | 0; untested sub-features remain extensive |
@@ -64,9 +67,9 @@ No complete module-level coverage can be claimed. At the module level, all 15 di
 | N60 | Saved Messages API failure did not show an error alert; the UI presents the failure as an empty list. |
 | N62 | Keyboard activation of the profile/status menu did not open the menu in the accessibility smoke test. |
 
-The full run had 53 passes, 7 failures and 2 pending cases. N40 (LiveKit) and N49 (provider-backed AI) were pending because the required services were not provisioned. The focused Calls/Files/Search rerun passed N44 and N45–N46, failed N47 on its expected missing error UI, and left N40 pending.
+The full broad run had 53 passes, 7 failures and 2 pending cases. N40 (LiveKit) and N49 (provider-backed AI) were pending because the required services were not provisioned. The focused Calls/Files/Search rerun passed N44 and N45–N46, failed N47 on its expected missing error UI, and left N40 pending. The release-note rerun passed all 7 cases, including R04's delete request, entity removal and `team.delete` audit record.
 
-**Newly exercised, still incomplete:** Saved Messages has a populated-list/deep-link case; its failed-request state is currently rendered like an empty list. Responsive navigation has a narrow viewport-switch case; keyboard menu activation does not pass its smoke case. Neither has broad scenario coverage. Desktop bridge behavior remains untested. Other concrete missing sub-scenarios remain inventoried as `N01`–`N62` in the matrix and detailed in [TEST_SCENARIOS.md](./TEST_SCENARIOS.md).
+**Newly exercised, still incomplete:** Saved Messages has a populated-list/deep-link case; its failed-request state is currently rendered like an empty list. Responsive navigation has a narrow viewport-switch case; keyboard menu activation does not pass its smoke case. The December release-specific matrix is in [DEC_2026_RELEASE_TEST_PLAN.md](./DEC_2026_RELEASE_TEST_PLAN.md); R04 now passes after the deletion audit transaction was corrected. Desktop bridge behavior remains untested. Other broad scenarios are inventoried as `N01`–`N62` in the matrix and detailed in [TEST_SCENARIOS.md](./TEST_SCENARIOS.md).
 
 **Environment-blocked end-to-end scenarios:** live authenticated LiveKit media connection (`N40`) and provider-backed AI response (`N49`) are explicitly pending in Cypress until suitable test services are provisioned. Existing cases exercise configured-off/missing-service behavior.
 

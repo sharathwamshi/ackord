@@ -276,7 +276,7 @@ export function Composer({ target, placeholder = 'Type a message', members, pare
   }
 
   const send = async () => {
-    if (sending || (!text.trim() && files.length === 0)) return
+    if (sending || uploading || (!text.trim() && files.length === 0)) return
     setSending(true)
     const path = target.channel_id ? `/api/channels/${target.channel_id}/messages` : `/api/conversations/${target.conversation_id}/messages`
     try {
@@ -340,7 +340,7 @@ export function Composer({ target, placeholder = 'Type a message', members, pare
           <button className={`icon-btn ${important ? 'active' : ''}`} title="Mark as important" onClick={() => setImportant((x) => !x)}><AlertCircle size={18} /></button>
           {allowSubject && <button className={`icon-btn text ${showSubject ? 'active' : ''}`} onClick={() => setShowSubject((x) => !x)}>Subject</button>}
         </div>
-        <button className="btn primary send" onClick={send} disabled={sending || (!text.trim() && !files.length)} title="Send (Enter)"><Send size={16} /></button>
+        <button className="btn primary send" onClick={send} disabled={sending || uploading || (!text.trim() && !files.length)} title="Send (Enter)"><Send size={16} /></button>
       </div>
     </div>
   )

@@ -79,3 +79,27 @@
 | TC-SET-02 | Settings & Saved | Saved messages modal empty, list & deep-link navigation | Signed in | Open profile menu → `Saved messages` (empty & populated), click saved item | Renders `Nothing saved yet` when empty; clicking saved item closes modal and navigates to chat/channel | P1 | Automated |
 | TC-MEET-01 | Meeting & GuestJoin | Join error state (`Can't join`), PreJoin controls & InCallChat | `/app/meet/:id` | Test `POST /api/meetings/:id/join` 503 error (`Go back`); test 200 PreJoin form & `End call` leave | 503 renders `Can't join`; 200 shows `PreJoin` username/mic/cam controls and `End call` navigates back | P1 | Automated |
 | TC-MEET-02 | Meeting & GuestJoin | Guest join `/join/:code`: disabled guests, lobby wait, admitted & denied | Unauthenticated on `/join/:code` | Test `guests_allowed: false`; submit guest name → poll lobby → `denied` & `admitted` | Shows restriction error when guests disabled; shows `Waiting to be let in…`; transitions on poll status | P1 | Automated |
+
+---
+
+## UC-04: December 2026 Release Acceptance
+
+The source for this acceptance scope is `Ackord Whats New Dec 2026.pdf`. These tests check release promises against the implementation; pending provider scenarios and failed assertions are not counted as passes. See [`docs/DEC_2026_RELEASE_TEST_PLAN.md`](../docs/DEC_2026_RELEASE_TEST_PLAN.md) for per-topic gaps.
+
+1. **Self-service password reset:** submit reset for known and unknown emails, confirm identical public responses, enforce password boundary, expire links after one hour, reject reuse, and verify only the new password works.
+2. **Organization SMTP:** save connection details, keep the secret redacted, record changes in audit, and deliver reset/invite/account/meeting emails through a controlled SMTP sink.
+3. **Chat updates:** show readers and reactors, remove own reaction, persist saved markers, enforce group creator/admin membership changes, and hide/restore chats.
+4. **Team management:** open complete member profiles, edit team details, verify member-visible updates, archive without deleting history, and delete with confirmation plus audit record.
+5. **Calendar and calls:** verify day/week/month range navigation, meeting invite delivery, and in-call chat send/receive while connected to a provisioned LiveKit room.
+6. **Everyday improvements:** mark one/all read without badge double-counting, clear all, distinguish feed errors from empty state, search with Ctrl+E/Escape, refresh shared state, and visually inspect the refreshed layouts.
+
+| Release test | Automated case | Outcome |
+|---|---|---|
+| Seen receipt, reaction identities and own-reaction removal | R01 | Passed |
+| Hide a chat and restore it from Hidden chats | R02 | Passed |
+| Edit team details and audit the change | R03 | Passed |
+| Delete team and verify deletion audit | R04 | Passed |
+| Password reset response non-enumeration | R05 | Passed |
+| Save SMTP settings, redact secret and audit update | R06 | Passed |
+| Group creator adds and removes a member | R07 | Passed |
+| Live in-call chat and real SMTP message delivery | Provisioned-service follow-up | Blocked until LiveKit and SMTP test services are available |

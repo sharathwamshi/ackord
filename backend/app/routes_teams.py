@@ -172,8 +172,8 @@ def delete_team(tid):
     Notification.query.filter(Notification.link.like(f"team:{t.id}%")).delete(synchronize_session=False)
     name = t.name
     db.session.delete(t)
-    db.session.commit()
     audit("team.delete", name)
+    db.session.commit()
     emit_users(member_ids, "teams:changed", {})
     return jsonify({"ok": True})
 

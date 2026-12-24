@@ -19,7 +19,7 @@ describe('Optional integrations and network edge cases', () => {
     cy.contains('.ai-msg.error', "isn't switched on").should('be.visible')
   })
 
-  it('renders a stable empty result when search returns a server error', () => {
+  it('reports a search server error instead of showing an empty result', () => {
     cy.intercept('GET', '/api/search?q=network-error', {
       delay: 300,
       statusCode: 500,
@@ -28,7 +28,8 @@ describe('Optional integrations and network edge cases', () => {
     shellPage.visit('/app/search?q=network-error')
     cy.get('.spinner').should('be.visible')
     cy.wait('@searchFailure').its('response.statusCode').should('eq', 500)
-    cy.contains('h3', 'No messages found').should('be.visible')
+    cy.get('[role="alert"]').should('contain.text', 'Test server error')
+    cy.contains('h3', 'No messages found').should('not.exist')
   })
 
   it('reports the missing LiveKit service when trying to join a meeting', () => {

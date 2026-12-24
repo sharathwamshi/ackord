@@ -14,7 +14,7 @@ export function AppProvider({ children }) {
   peopleRef.current = people
   const [badges, setBadges] = useState({ activity: 0, chat: 0, teams: 0 })
   const [toasts, setToasts] = useState([])
-  const [connected, setConnected] = useState(true)
+  const [connected, setConnected] = useState(false)
   const socketRef = useRef(null)
   const listeners = useRef({})
   const [incomingCall, setIncomingCall] = useState(null)
@@ -78,7 +78,11 @@ export function AppProvider({ children }) {
   // socket + initial data
   useEffect(() => {
     if (!session) return
-    refreshPeople(); refreshBadges()
+    const refreshPeopleInBackground = () => {
+      refreshPeople().catch((e) => toast(e.message, 'error'))
+    }
+    refreshPeopleInBackground()
+    refreshBadges()
     const s = io(API_BASE || undefined, { auth: { token: getToken() }, transports: ['websocket', 'polling'] })
     socketRef.current = s
     s.on('connect', () => setConnected(true))
@@ -88,7 +92,7 @@ export function AppProvider({ children }) {
     forward.forEach((ev) => s.on(ev, (d) => fire(ev, d)))
     s.on('presence', (d) => {
       presenceLog.current = [...presenceLog.current.filter((e) => Date.now() - e.at < 60000), { ...d, at: Date.now() }]
-      if (d.user_id && !Object.prototype.hasOwnProperty.call(peopleRef.current, d.user_id)) refreshPeople()
+      if (d.user_id && !Object.prototype.hasOwnProperty.call(peopleRef.current, d.user_id)) refreshPeopleInBackground()
       setPeople((p) => (p[d.user_id] ? { ...p, [d.user_id]: { ...p[d.user_id], presence: d.presence, status_message: d.status_message } } : p))
       fire('presence', d)
     })
@@ -128,7 +132,7 @@ export function AppProvider({ children }) {
       s.disconnect()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session && session.user.id])
+  }, [session && session.user.id, refreshPeople, refreshBadges, toast])
 
   // desktop app integration (unread badge, idle -> Away)
   useEffect(() => {

@@ -12,5 +12,6 @@ app = create_app()
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "5000"))
-    socketio.run(app, host="0.0.0.0", port=port, debug=os.getenv("DEBUG") == "1",
+    host = os.getenv("HOST", "0.0.0.0")
+    socketio.run(app, host=host, port=port, debug=os.getenv("DEBUG") == "1",
                  allow_unsafe_werkzeug=True)

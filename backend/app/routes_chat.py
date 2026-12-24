@@ -4,6 +4,9 @@ import uuid
 from datetime import datetime
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.mysql import insert as mysql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from werkzeug.utils import secure_filename
 
 from .common import (auth_required, body, can_access_channel, can_access_conv, channel_user_ids,
@@ -15,6 +18,38 @@ from .push import send_push
 
 bp = Blueprint("chat", __name__, url_prefix="/api")
 PAGE = 30
+
+
+def _upsert_channel_read(channel_id, user_id, read_at):
+    dialect = db.session.get_bind().dialect.name
+    values = {"channel_id": channel_id, "user_id": user_id, "last_read_at": read_at}
+    if dialect == "sqlite":
+        statement = sqlite_insert(ChannelRead).values(**values).on_conflict_do_update(
+            index_elements=["channel_id", "user_id"],
+            set_={"last_read_at": read_at},
+        )
+        db.session.execute(statement)
+        return
+    if dialect == "mysql":
+        statement = mysql_insert(ChannelRead).values(**values).on_duplicate_key_update(
+            last_read_at=read_at,
+        )
+        db.session.execute(statement)
+        return
+
+    marker = ChannelRead.query.filter_by(channel_id=channel_id, user_id=user_id).first()
+    if marker:
+        marker.last_read_at = read_at
+        return
+    db.session.add(ChannelRead(channel_id=channel_id, user_id=user_id, last_read_at=read_at))
+    try:
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        marker = ChannelRead.query.filter_by(channel_id=channel_id, user_id=user_id).first()
+        if not marker:
+            raise
+        marker.last_read_at = read_at
 
 
 def _page(q, with_replies):
@@ -303,11 +338,7 @@ def mark_read():
     nowt = datetime.utcnow()
     if d.get("channel_id"):
         cid = int(d["channel_id"])
-        r = ChannelRead.query.filter_by(channel_id=cid, user_id=g.user.id).first()
-        if not r:
-            db.session.add(ChannelRead(channel_id=cid, user_id=g.user.id, last_read_at=nowt))
-        else:
-            r.last_read_at = nowt
+        _upsert_channel_read(cid, g.user.id, nowt)
     if d.get("conversation_id"):
         conversation_id = int(d["conversation_id"])
         ConversationMember.query.filter_by(conversation_id=conversation_id,

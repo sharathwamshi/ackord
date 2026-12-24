@@ -87,8 +87,11 @@ describe('Coverage additions: Assistant and Admin', () => {
     cy.contains('.check-row', 'Email invitations').should('contain.text', 'Connected')
     cy.then(() => { fail = true })
     cy.visit('/app/admin')
-    cy.wait('@overview').its('response.statusCode').should('eq', 500)
-    cy.get('.spinner').should('be.visible')
+    cy.get('[role="alert"]').should('contain.text', 'Overview service unavailable.')
+    cy.get('@overview.all').should((requests) => {
+      expect(requests.some(({ response }) => response?.statusCode === 500)).to.eq(true)
+    })
+    cy.get('.spinner').should('not.exist')
     cy.get('.stats').should('not.exist')
   })
 

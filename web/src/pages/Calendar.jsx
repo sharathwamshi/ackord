@@ -109,6 +109,7 @@ export default function Calendar() {
   const [week, setWeek] = useState(() => startOfWeek(new Date()))
   const [view, setView] = useState('week')
   const [items, setItems] = useState(null)
+  const [error, setError] = useState('')
   const [newOpen, setNewOpen] = useState(null)
   const detail = params.get('m')
   const gridRef = useRef(null)
@@ -124,7 +125,8 @@ export default function Calendar() {
       : view === 'day'
         ? new Date(week.getFullYear(), week.getMonth(), week.getDate() + 1)
         : new Date(week.getTime() + 7 * 86400000)
-    get(`/api/meetings?from=${from.toISOString().replace('Z', '')}&to=${to.toISOString().replace('Z', '')}`).then(setItems).catch(() => setItems([]))
+    setError('')
+    get(`/api/meetings?from=${from.toISOString().replace('Z', '')}&to=${to.toISOString().replace('Z', '')}`).then(setItems).catch((e) => setError(e.message))
   }, [week, view])
   useEffect(() => { load() }, [load])
   useEffect(() => on('meetings:changed', load), [on, load])
@@ -162,7 +164,7 @@ export default function Calendar() {
           <button className="btn primary" onClick={() => setNewOpen({})}><Plus size={16} /> New meeting</button>
         </div>
       </div>
-      {items === null ? <Spinner /> : view === 'month' ? (
+      {error ? <div className="form-error" role="alert">{error}</div> : items === null ? <Spinner /> : view === 'month' ? (
         <div className="month-calendar">
           <div className="month-head">
             {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label) => <div key={label}>{label}</div>)}

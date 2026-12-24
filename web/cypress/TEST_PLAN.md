@@ -50,6 +50,13 @@
 ## Environment and known limits
 
 - Requires Node.js, Python 3, backend requirements, and a working browser.
+- Cypress starts the isolated Flask and Vite services automatically when they
+  are not already running. Use `npm run cy:open` for interactive testing or
+  `npm run cy:run -- --spec "cypress/e2e/activity.cy.js"` for headless testing.
+  Direct `npx cypress open` and `npx cypress run` also start the services.
+- The E2E runner prefers ports 5000/5173, selects available ports when those
+  are occupied, and passes the selected frontend URL to Cypress. Vite uses
+  strict port binding so Cypress cannot silently target a different server.
 - No Docker is required: isolated SQLite is used instead of MySQL, so MySQL
   dialect/concurrency behavior is not covered.
 - LiveKit, Anthropic, SMTP, Redis, push delivery, and real guest email delivery
@@ -59,8 +66,7 @@
 
 ## Runtime findings
 
-- The full Cypress run exposed intermittent `POST /api/read` HTTP 500 responses
-  while channel views initialized. Flask logged a duplicate
-  `channel_reads(channel_id, user_id)` unique-constraint violation. The suite
-  does not suppress this backend error; it remains an application issue to
-  investigate. See [runtime-validation-report.md](./runtime-validation-report.md).
+- The prior concurrent `POST /api/read` unique-constraint failure is addressed
+  by the idempotent read-marker upsert. The latest full Cypress run logged no
+  `POST /api/read` 500 responses; see
+  [runtime-validation-report.md](./runtime-validation-report.md).

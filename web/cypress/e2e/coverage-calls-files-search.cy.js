@@ -42,6 +42,7 @@ describe('Coverage additions: Calls, Files and Search', () => {
     cy.createTestMember().then(({ user: member, temp_password }) => {
       return cy.window().its('localStorage').invoke('getItem', 'ackord.token').then((adminToken) => {
         cy.loginAs(member.email, temp_password)
+        cy.get('.offline-pill').should('not.exist')
         cy.intercept('POST', '/api/calls/*/decline', { statusCode: 200, body: { ok: true } }).as('decline')
         cy.request({
           method: 'POST',
@@ -152,6 +153,7 @@ describe('Coverage additions: Calls, Files and Search', () => {
     }, { force: true })
     cy.wait('@upload')
     cy.get('.pending-files .chip').should('have.length', 2)
+    cy.get('.pending-files').should('not.contain.text', 'Uploading')
     cy.get('textarea[placeholder="Type a message"]').type('Files attached{enter}')
     cy.wait('@send').its('request.body.file_ids').should('have.length', 2)
     cy.get('@upload.all').should('have.length', 2)
@@ -232,8 +234,10 @@ describe('Coverage additions: Calls, Files and Search', () => {
     cy.get('[role="alert"]').should('contain.text', 'Search service unavailable.')
     cy.contains('h3', 'No messages found').should('not.exist')
     cy.then(() => { failing = false })
-    cy.visit('/app/search?q=network-error')
-    cy.wait('@search').its('response.statusCode').should('eq', 200)
+    cy.get('[role="alert"]').contains('button', 'Retry').click()
+    cy.get('@search.all').should((requests) => {
+      expect(requests.some(({ response }) => response?.statusCode === 200)).to.eq(true)
+    })
     cy.contains('h3', 'No messages found').should('be.visible')
   })
 })

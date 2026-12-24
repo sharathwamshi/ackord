@@ -1,6 +1,6 @@
 # Ackord Web Test Scenarios
 
-`N01`–`N62` correspond one-to-one with the new Cypress cases in `cypress/e2e/coverage-*.cy.js` and the rows in [TEST_COVERAGE_MATRIX.md](./TEST_COVERAGE_MATRIX.md). The tables retain intended behavior and broader acceptance criteria; they are not a claim that every sub-scenario in each row is implemented or passing. The latest full isolated run had 53 passes, 7 failures and 2 pending cases; see the matrix for case-level status. Use deterministic API fixtures/intercepts for UI contracts and the isolated `npm run test:e2e` environment for backend persistence. Live integrations require explicitly provisioned test services, never production credentials.
+`N01`–`N62` correspond one-to-one with the broad coverage Cypress cases in `cypress/e2e/coverage-*.cy.js`; `R01`–`R07` cover the December 2026 release-note assertions in `cypress/e2e/coverage-release-dec-2026.cy.js` and [DEC_2026_RELEASE_TEST_PLAN.md](./DEC_2026_RELEASE_TEST_PLAN.md). The tables retain intended behavior and broader acceptance criteria; they are not a claim that every sub-scenario in each row is implemented or passing. The latest complete run passed 95 tests, failed 0 and left 2 environment-gated provider tests pending. Use the matrix for case-level status. Use deterministic API fixtures/intercepts for UI contracts and the isolated `npm run test:e2e` environment for backend persistence. Live integrations require explicitly provisioned test services, never production credentials.
 
 ## Authentication and shell
 

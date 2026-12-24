@@ -74,16 +74,28 @@ export function Spinner({ label }) {
 export function Menu({ trigger, children, align = 'right' }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
+  const openWithKeyboard = (event) => {
+    if (open || !['Enter', ' ', 'ArrowDown'].includes(event.key)) return
+    event.preventDefault()
+    setOpen(true)
+  }
   useEffect(() => {
     if (!open) return
+    ref.current?.querySelector('.menu button, .menu [href], .menu [tabindex="0"]')?.focus()
     const h = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false)
     document.addEventListener('mousedown', h)
     return () => document.removeEventListener('mousedown', h)
   }, [open])
+  const closeWithKeyboard = (event) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    setOpen(false)
+    ref.current?.querySelector('.menu-wrap > span button, .menu-wrap > span [role="button"]')?.focus()
+  }
   return (
     <div className="menu-wrap" ref={ref}>
-      <span onClick={() => setOpen((o) => !o)}>{trigger}</span>
-      {open && <div className={`menu ${align}`} onClick={() => setOpen(false)}>{children}</div>}
+      <span onClick={() => setOpen((o) => !o)} onKeyDown={openWithKeyboard}>{trigger}</span>
+      {open && <div className={`menu ${align}`} onClick={() => setOpen(false)} onKeyDown={closeWithKeyboard}>{children}</div>}
     </div>
   )
 }

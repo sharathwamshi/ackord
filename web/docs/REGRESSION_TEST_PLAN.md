@@ -5,9 +5,10 @@
 This plan turns the source-based coverage assessment into an execution order for the unchanged existing suite and the newly added coverage specs.
 
 - Current suite: six specs, 28 `it()` cases. The requester reports **28 passing / 0 failing** on Cypress 16.6.0 and Chrome 159. The files confirm the test count; this assessment did not rerun the suite.
-- Added regression inventory: 62 cases (`N01`–`N62`), taking the matrix to 90 existing-plus-new cases.
-- The new cases are implemented in six `cypress/e2e/coverage-*.cy.js` specs. The latest full run used Cypress 16.6.0 / headless Electron 150 and completed **53 passed, 7 failed, 2 pending**. Failures: N07, N36, N44, N47, N51, N60 and N62.
+- Broad regression inventory: 62 cases (`N01`–`N62`); December release-specific additions: 7 cases (`R01`–`R07`). Total matrix: 97 cases across existing and new coverage.
+- The new cases are implemented in six `cypress/e2e/coverage-*.cy.js` specs. The latest complete run used Cypress 16.6.0 / headless Electron 150 and completed **95 passed, 0 failed, 2 pending** across 97 tests and 13 specs.
 - A focused rerun of `coverage-calls-files-search.cy.js` completed **9 passed, 1 failed, 1 pending**; N44 passed after adjusting its fixture flow, while N47 still failed on missing search error UI and N40 remained pending. The full suite was not rerun after the final N44 adjustment.
+- The release-specific spec `coverage-release-dec-2026.cy.js` rerun completed **7 passed, 0 failed**. R04 now verifies team deletion and the `team.delete` audit assertion.
 - No feature module is fully covered; scenarios marked Blocked are not treated as passing.
 - Correct the interpretation of `E13` before treating its passing assertion as a healthy error-handling result: HTTP 500 is currently followed by an empty-results assertion.
 
@@ -28,7 +29,7 @@ The original six-spec suite was not rerun during this implementation. The user-r
 ### Phase 0 — Environment and data controls
 
 1. Run `npm run test:e2e` from `web/` for the standard isolated headless run; [`scripts/run-e2e.js`](../scripts/run-e2e.js) starts the API and Vite, provisions a temporary SQLite database/uploads directory, waits for health checks, runs Cypress, then cleans up.
-2. For interactive `npm run cy:open`, start the API and Vite first and confirm the configured base URL (`http://127.0.0.1:5173`) is reachable. Cypress Open does not start the application servers.
+2. For interactive Cypress, use `npm run cy:open -- --spec 'cypress/e2e/activity.cy.js'` (or omit `--spec` to open all specs). This starts the isolated API and Vite servers before launching Cypress. Avoid invoking `npx cypress open` directly unless you have separately started both services.
 3. Use unique fixture emails/entities and clean or isolated data for every run. Specs that use `cy.createTestMember()` create real test users; avoid running against shared production-like data.
 4. Capture Cypress version, browser/version, commit, test command, spec count, pass/fail/pending counts and service configuration for each baseline.
 5. Separate deterministic UI/API contract tests (controlled stubs) from provider-backed AI, LiveKit media and SMTP delivery jobs. Do not mark an unconfigured integration as passed.
@@ -63,6 +64,7 @@ Run P2/P3 after the critical path: responsive breakpoints, keyboard/accessibilit
 - **LiveKit (N40): Pending/Blocked** in the observed setup. Run a successful media-room test only in an isolated environment with valid LiveKit configuration and a controllable room; otherwise report it as blocked, not passed.
 - **Provider-backed AI (N49): Pending/Blocked** in the observed setup. Keep deterministic success/error contract tests stubbed; run live AI validation only with an approved test provider/key and safe data.
 - **SMTP (N58):** no delivery result is evidenced by existing tests. The configuration UI and controlled test fixture can be tested independently. Claim actual delivery only after a test mailbox/SMTP fixture confirms receipt.
+- **December 2026 release checks:** run `npm run test:e2e -- --spec 'cypress/e2e/coverage-release-dec-2026.cy.js'`. It covers reset-response non-enumeration, SMTP secret redaction/audit, chat receipts/reactions/group membership, and team edit/delete auditing. R04 passes after the deletion audit transaction was corrected.
 
 ## Exit criteria
 

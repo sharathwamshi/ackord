@@ -130,7 +130,7 @@ export default function Shell() {
     }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
-  }, [])
+  }, [location.pathname, nav])
   const items = user.role === 'admin' ? [...NAV, { to: '/app/admin', label: 'Admin', icon: Shield }] : NAV
   return (
     <div className="shell">

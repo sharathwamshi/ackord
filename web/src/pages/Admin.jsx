@@ -11,7 +11,9 @@ function Stat({ icon: Icon, label, value }) {
 
 function Overview() {
   const [o, setO] = useState(null)
-  useEffect(() => { get('/api/admin/overview').then(setO) }, [])
+  const [error, setError] = useState('')
+  useEffect(() => { get('/api/admin/overview').then(setO).catch((e) => setError(e.message)) }, [])
+  if (error) return <div className="form-error" role="alert">{error}</div>
   if (!o) return <Spinner />
   const Check = ({ ok, label, hint }) => <div className="check-row">{ok ? <CheckCircle2 size={18} className="ok" /> : <XCircle size={18} className="bad" />}<b>{label}</b><small className="muted">{ok ? 'Connected' : hint}</small></div>
   return (
