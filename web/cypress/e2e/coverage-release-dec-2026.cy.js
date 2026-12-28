@@ -33,10 +33,19 @@ describe('December 2026 release-note coverage', () => {
     cy.intercept('POST', '/api/messages/6301/react', { statusCode: 200, body: { ok: true } }).as('removeReaction')
 
     cy.visit('/app/chat/63')
-    cy.contains('.msg', 'Release collaboration message')
-      .find('.read-receipt')
+    cy.contains('.msg', 'Release collaboration message').within(() => {
+      cy.get('.msg-time').should('be.visible').closest('.msg-head').should('exist')
+      cy.get('.msg-status').should('exist').then(($status) => {
+        const main = $status.closest('.msg-main')[0]
+        const content = main.querySelector('.msg-content')
+        const time = main.querySelector('.msg-time')
+        expect(time.closest('.msg-head')).to.exist
+        expect($status[0].getBoundingClientRect().top).to.be.greaterThan(content.getBoundingClientRect().bottom)
+      })
+      cy.get('.msg-status .read-receipt')
       .should('have.attr', 'title')
       .and('include', member.name)
+    })
     cy.get('.reaction').trigger('mouseover').trigger('mouseenter')
     cy.get('.reaction-details').should('contain.text', 'Admin Cypress').and('contain.text', member.name)
     cy.get('.reaction-details').contains('button', 'Remove your reaction').click()

@@ -138,16 +138,11 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
       <div className="msg-main">
         <div className="msg-head">
           {!(bubble && mine) && <b>{m.sender.name}</b>}
-          <span className="muted" title={timeFull(m.created_at)}>{timeShort(m.created_at)}</span>
+          <span className="muted msg-time" title={timeFull(m.created_at)}>{timeShort(m.created_at)}</span>
           {m.edited && !m.deleted && <span className="muted">Edited</span>}
           {saved && <small className="saved-indicator" title="Saved"><Bookmark size={12} /> Saved</small>}
           {m.pinned && <span className="tag"><Pin size={11} /> Pinned</span>}
           {m.important && <span className="tag danger"><AlertCircle size={11} /> Important</span>}
-          {mine && m.read_by?.length > 0 && (
-            <small className="read-receipt" title={`Seen by ${m.read_by.map((p) => p.name).join(', ')}`}>
-              <CheckCheck size={13} /> Seen
-            </small>
-          )}
         </div>
         <div className="msg-content">
           {m.subject && <div className="msg-subject">{m.subject}</div>}
@@ -162,6 +157,13 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
           {m.kind === 'call' && meetingIds.map((id) => <MeetingCard key={id} id={id} />)}
           {m.files && m.files.length > 0 && <div className="files">{m.files.map((f) => <FileChip key={f.id} f={f} />)}</div>}
         </div>
+        {mine && m.read_by?.length > 0 && (
+          <div className="msg-status">
+            <small className="read-receipt" title={`Seen by ${m.read_by.map((p) => p.name).join(', ')}`}>
+              <CheckCheck size={13} /> Seen
+            </small>
+          </div>
+        )}
         {m.reactions && m.reactions.length > 0 && (
           <div className="reactions">
             {m.reactions.map((r) => (

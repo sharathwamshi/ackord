@@ -184,7 +184,8 @@ select { width: auto; padding-right: 28px; }
 .msg:hover { background: rgba(0,0,0,.025); }
 .msg-main { flex: 1; min-width: 0; }
 .msg-head { display: flex; align-items: baseline; gap: 8px; font-size: 13px; flex-wrap: wrap; }
-.read-receipt { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; color: var(--brand); font-size: 11px; }
+.msg-status { display: flex; justify-content: flex-end; margin-top: 2px; }
+.read-receipt { display: inline-flex; align-items: center; gap: 3px; color: var(--brand); font-size: 11px; }
 .saved-indicator { display: inline-flex; align-items: center; gap: 3px; color: var(--brand); font-size: 11px; }
 .msg-head b { font-weight: 600; }
 .msg-text { word-wrap: break-word; white-space: normal; }

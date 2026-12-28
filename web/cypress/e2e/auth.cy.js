@@ -66,6 +66,64 @@ describe('Authentication and access control', () => {
     })
   })
 
+  it('rejects malformed login input and duplicate organisation signup', () => {
+    cy.intercept('POST', '/api/auth/login').as('login')
+    loginPage.visit()
+    cy.get('input[type="email"]').type('not-an-email')
+    loginPage.fillPassword('Valid-Password-2026!')
+    loginPage.submit()
+    cy.get('@login.all').should('have.length', 0)
+    cy.get('input[type="email"]').then(($input) => {
+      expect($input[0].validity.typeMismatch).to.eq(true)
+    })
+
+    cy.intercept('POST', '/api/auth/register-org', {
+      statusCode: 400,
+      body: { error: 'An account with this email already exists.' },
+    }).as('registerDuplicate')
+    signupPage.visit()
+    signupPage.fill({
+      org_name: 'Duplicate Org',
+      name: 'Duplicate User',
+      email: 'duplicate@ackord.test',
+      password: 'Valid-Password-2026!',
+    })
+    signupPage.submit()
+    cy.wait('@registerDuplicate').its('response.statusCode').should('eq', 400)
+    cy.contains('.form-error', 'already exists').should('be.visible')
+  })
+
+  it('requests a password reset and validates reset password matching', () => {
+    cy.clearLocalStorage()
+    cy.intercept('POST', '/api/auth/forgot-password', {
+      statusCode: 200,
+      body: { message: 'If that email is registered, a reset link has been sent.' },
+    }).as('forgotPassword')
+    cy.visit('/forgot-password')
+    cy.contains('button', 'Send reset link').click()
+    cy.get('@forgotPassword.all').should('have.length', 0)
+    cy.get('input[type="email"]').type('unknown@ackord.test')
+    cy.contains('button', 'Send reset link').click()
+    cy.wait('@forgotPassword')
+    cy.contains('.form-success', 'If that email is registered').should('be.visible')
+
+    cy.intercept('POST', '/api/auth/reset-password', {
+      statusCode: 400,
+      body: { error: 'This reset link is invalid or has expired.' },
+    }).as('resetPassword')
+    cy.visit('/reset-password/expired-e2e-token')
+    cy.contains('label', 'New password').find('input').type('Valid-Password-2026!', { log: false })
+    cy.contains('label', 'Confirm password').find('input').type('Different-Password-2026!', { log: false })
+    cy.contains('button', 'Reset password').click()
+    cy.contains('.form-error', 'Passwords do not match.').should('be.visible')
+    cy.get('@resetPassword.all').should('have.length', 0)
+
+    cy.contains('label', 'Confirm password').find('input').clear().type('Valid-Password-2026!', { log: false })
+    cy.contains('button', 'Reset password').click()
+    cy.wait('@resetPassword').its('response.statusCode').should('eq', 400)
+    cy.contains('.form-error', 'expired').should('be.visible')
+  })
+
   it('redirects protected routes to sign in and rejects invalid invites', () => {
     cy.visit('/app/teams')
     cy.location('pathname').should('eq', '/login')
