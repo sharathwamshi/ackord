@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, DeviceEventEmitter, FlatList, Linking, PermissionsAndroid, Platform, Pressable, ScrollView, SectionList, Text, View } from 'react-native'
+import { Alert, AppState, DeviceEventEmitter, FlatList, Linking, PermissionsAndroid, Platform, Pressable, ScrollView, SectionList, Text, View } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useFocusEffect } from '@react-navigation/native'
@@ -108,17 +108,141 @@ export function MeetingDetail({ route, navigation }) {
 }
 
 // ---------- Meeting (full LiveKit UI from the web app, inside a WebView) ----------
+const DEBUG_CALL = false; // shows a small text box on the call screen with camera/mic results. Set to false before you push.
+// Android's WebView has no camera or mic called "default", so the call page's request for it fails
+// (OverconstrainedError) and the mic/camera buttons do nothing. This removes that, retries plainly,
+// and if camera+mic together still fail it tries each one on its own and keeps whatever works.
+const callFixJs = `
+  (function(){
+    var md = navigator.mediaDevices;
+    if (!md || md.__ackFixed) return;
+    md.__ackFixed = true;
+    var orig = md.getUserMedia.bind(md);
+    var clean = function(c){
+      try {
+        var n = JSON.parse(JSON.stringify(c || {}));
+        ['audio', 'video'].forEach(function(k){
+          if (n[k] && typeof n[k] === 'object' && n[k].deviceId) {
+            var d = n[k].deviceId;
+            if (d === 'default' || d.exact === 'default' || d.ideal === 'default') delete n[k].deviceId;
+          }
+        });
+        return n;
+      } catch (e) { return c }
+    };
+    md.getUserMedia = function(c){
+      var want = { audio: !!(c && c.audio), video: !!(c && c.video) };
+      var done = false;
+      setTimeout(function(){ if (!done) { try { window.ReactNativeWebView.postMessage('ACK_STUCK') } catch (e) {} } }, 6000);
+      var p = orig(clean(c)).catch(function(e1){
+        var plain = {};
+        if (want.audio) plain.audio = true;
+        if (want.video) plain.video = true;
+        return orig(plain).catch(function(e2){
+          if (want.audio && want.video) {
+            var out = new MediaStream();
+            var one = function(kind){
+              var q = {}; q[kind] = true;
+              return orig(q).then(function(s){ s.getTracks().forEach(function(t){ out.addTrack(t) }) }).catch(function(){});
+            };
+            return one('audio').then(function(){ return one('video') }).then(function(){
+              if (out.getTracks().length) return out;
+              throw e1;
+            });
+          }
+          throw e1;
+        });
+      });
+      p.then(function(){ done = true }, function(){ done = true });
+      return p;
+    };
+  })();
+  true;
+`
+const diagJs = `
+  (function(){
+    if (window.__ackDiag) return; window.__ackDiag = true;
+    var send = function(t){ try { window.ReactNativeWebView.postMessage(String(t)) } catch(e){} };
+    var md = navigator.mediaDevices;
+    send('secure=' + window.isSecureContext + ' mediaDevices=' + !!md);
+    if (!md) return;
+    var orig = md.getUserMedia.bind(md);
+    md.getUserMedia = function(c){
+      var what = (c && c.audio ? 'audio ' : '') + (c && c.video ? 'video' : '');
+      send('getUserMedia CALLED: ' + what);
+      var settled = false;
+      setTimeout(function(){ if (!settled) send('getUserMedia STILL WAITING (' + what + ') after 5s') }, 5000);
+      return orig(c).then(function(s){
+        settled = true;
+        send('getUserMedia OK -> ' + s.getTracks().map(function(t){ return t.kind + ':' + t.readyState }).join(','));
+        return s;
+      }, function(e){
+        settled = true;
+        send('getUserMedia FAIL -> ' + e.name + ': ' + (e.message || '') + (e.constraint ? ' [' + e.constraint + ']' : ''));
+        throw e;
+      });
+    };
+    ['error', 'warn'].forEach(function(l){
+      var o = console[l];
+      console[l] = function(){
+        try {
+          send(l + ': ' + Array.prototype.slice.call(arguments).map(function(a){
+            return (a && a.message) ? a.message : (typeof a === 'object' ? JSON.stringify(a) : String(a));
+          }).join(' ').slice(0, 150));
+        } catch (e) {}
+        return o.apply(console, arguments);
+      };
+    });
+    md.enumerateDevices().then(function(d){
+      var n = function(k){ return d.filter(function(x){ return x.kind === k }).length };
+      send('devices: mic=' + n('audioinput') + ' camera=' + n('videoinput') + ' speaker=' + n('audiooutput'));
+    });
+    if (navigator.permissions) ['camera', 'microphone'].forEach(function(n){
+      navigator.permissions.query({ name: n }).then(function(r){ send('permission ' + n + '=' + r.state) }).catch(function(){ send('permission ' + n + '=?') });
+    });
+    window.addEventListener('error', function(e){ send('JS error: ' + e.message) });
+    window.addEventListener('unhandledrejection', function(e){ var r = e.reason; send('Promise error: ' + (r && r.name ? r.name + ': ' + r.message : r)) });
+    document.addEventListener('click', function(e){
+      var b = e.target && e.target.closest ? e.target.closest('button') : null;
+      send('tap: ' + (b ? String(b.getAttribute('aria-label') || b.title || b.className).slice(0, 34) : e.target.tagName));
+    }, true);
+  })();
+  true;
+`
+
 export function Meeting({ route, navigation }) {
   const { id, video } = route.params
   const insets = useSafeAreaInsets()
   const server = getServer()
   // Ask Android for camera + microphone first, so the call page can show the video box and hear you.
   const [ready, setReady] = useState(Platform.OS !== 'android')
-  useEffect(() => {
-    if (Platform.OS !== 'android') return
-    PermissionsAndroid.requestMultiple([PermissionsAndroid.PERMISSIONS.CAMERA, PermissionsAndroid.PERMISSIONS.RECORD_AUDIO])
-      .catch(() => {}).finally(() => setReady(true))
+  const [diag, setDiag] = useState([])
+  const [perm, setPerm] = useState({ camera: true, mic: true })
+  const [webKey, setWebKey] = useState(0)
+  const [stuck, setStuck] = useState(false)
+  const allOk = useRef(false)
+  const checkPerms = useCallback(async () => {
+    const camera = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CAMERA)
+    const mic = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO)
+    setPerm({ camera, mic })
+    return camera && mic
   }, [])
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined
+    PermissionsAndroid.requestMultiple([PermissionsAndroid.PERMISSIONS.CAMERA, PermissionsAndroid.PERMISSIONS.RECORD_AUDIO])
+      .catch(() => {})
+      .then(() => checkPerms())
+      .then((ok) => { allOk.current = ok })
+      .finally(() => setReady(true))
+    // When the person comes back from Settings with the permissions switched on, reload the call page.
+    const sub = AppState.addEventListener('change', async (st) => {
+      if (st !== 'active') return
+      const ok = await checkPerms()
+      if (ok && !allOk.current) setWebKey((k) => k + 1)
+      allOk.current = ok
+    })
+    return () => sub.remove()
+  }, [checkPerms])
   const inject = `try{localStorage.setItem('ackord.token', ${JSON.stringify(getToken())})}catch(e){}; true;`
   const fixCss = `
     (function(){
@@ -144,13 +268,38 @@ export function Meeting({ route, navigation }) {
   if (!ready) return <View style={{ flex: 1, backgroundColor: '#111318' }} />
   return (
     <View style={{ flex: 1, backgroundColor: '#111318', paddingBottom: insets.bottom }}>
-      <WebView source={{ uri: `${server}/app/meet/${id}?video=${video ? 1 : 0}` }}
-        injectedJavaScriptBeforeContentLoaded={inject}
+      <WebView key={webKey} source={{ uri: `${server}/app/meet/${id}?video=${video ? 1 : 0}` }}
+        injectedJavaScriptBeforeContentLoaded={inject + callFixJs + (DEBUG_CALL ? diagJs : '')}
+        onMessage={(e) => { const msg = String(e.nativeEvent.data); if (msg === 'ACK_STUCK') { setStuck(true); return } if (DEBUG_CALL) setDiag((d) => [...d.slice(-10), msg]) }}
         injectedJavaScript={fixCss + audioFix}
         mediaPlaybackRequiresUserAction={false} allowsInlineMediaPlayback
         mediaCapturePermissionGrantType="grant" javaScriptEnabled domStorageEnabled
         onNavigationStateChange={(st) => { if (st.url && !st.url.includes('/app/meet/') && !st.loading) navigation.goBack() }}
         style={{ flex: 1, backgroundColor: '#111318' }} />
+      {Platform.OS === 'android' && (!perm.camera || !perm.mic) ? (
+        <View style={{ position: 'absolute', left: 8, right: 8, bottom: insets.bottom + 90, backgroundColor: '#B42318', borderRadius: 10, padding: 12 }}>
+          <Text style={{ color: '#fff', fontWeight: '700' }}>{!perm.mic && !perm.camera ? 'Microphone and camera are off' : !perm.mic ? 'Microphone is off' : 'Camera is off'}</Text>
+          <Text style={{ color: '#fff', marginTop: 2 }}>Turn on Allow for Expo Go in Settings, then come back here.</Text>
+          <Pressable onPress={() => Linking.openSettings()} style={{ marginTop: 8, alignSelf: 'flex-start', backgroundColor: '#fff', borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
+            <Text style={{ color: '#B42318', fontWeight: '700' }}>Open settings</Text>
+          </Pressable>
+        </View>
+      ) : null}
+            {false ? (
+        <View style={{ position: 'absolute', left: 8, right: 8, bottom: insets.bottom + 90, backgroundColor: '#1D4ED8', borderRadius: 10, padding: 12 }}>
+          <Text style={{ color: '#fff', fontWeight: '700' }}>Your microphone and camera can't start inside this app on this phone</Text>
+          <Text style={{ color: '#fff', marginTop: 2 }}>Open the call in Chrome. Sign in once there, and then mic and camera work.</Text>
+          <Pressable onPress={() => Linking.openURL(`${server}/app/meet/${id}?video=${video ? 1 : 0}`)} style={{ marginTop: 8, alignSelf: 'flex-start', backgroundColor: '#fff', borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
+            <Text style={{ color: '#1D4ED8', fontWeight: '700' }}>Open call in Chrome</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {DEBUG_CALL && diag.length > 0 ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 6, right: 6, top: 4, backgroundColor: 'rgba(0,0,0,.8)', padding: 6, borderRadius: 6 }}>
+          <Text style={{ color: '#9BE7A0', fontSize: 9 }}>{'android permissions: camera=' + perm.camera + ' mic=' + perm.mic}</Text>
+          {diag.map((l, i) => <Text key={i} style={{ color: '#FFE08A', fontSize: 9 }}>{l}</Text>)}
+        </View>
+      ) : null}
     </View>
   )
 }
@@ -185,7 +334,6 @@ export function More({ navigation }) {
         <Row label="Files" onPress={() => navigation.navigate('Files')} />
         <Row label="Assistant" onPress={() => navigation.navigate('Assistant')} />
         <Row label="Edit profile" onPress={() => navigation.navigate('Profile')} />
-        <Row label="Refresh app" onPress={() => DeviceEventEmitter.emit('app:restart')} />
         <Row label="Sign out" danger onPress={() => Alert.alert('Sign out?', undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: logout }])} />
       </View>
       <Text style={[s.sub, { textAlign: 'center', margin: 24 }]}>Ackord by AcknowledgerFirst · {getServer().replace(/^https?:\/\//, '')}</Text>

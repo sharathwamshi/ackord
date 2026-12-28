@@ -1,11 +1,41 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, DeviceEventEmitter, FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, DeviceEventEmitter, FlatList, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
-import { get, post } from '../api'
+import { get, patch, post } from '../api'
 import { useApp } from '../store'
 import { usePull } from '../pull'
 import { Avatar, Button, C, Empty, Loading, s, timeShort } from '../ui'
 import { Composer, MessageRow, Screen } from '../messages'
+
+// Drag a row to the left to delete it. A short drag springs back.
+function SwipeRow({ onDelete, children }) {
+  const { width } = useWindowDimensions()
+  const x = useRef(new Animated.Value(0)).current
+  const latest = useRef({})
+  latest.current = { onDelete, width }
+  const back = () => Animated.spring(x, { toValue: 0, useNativeDriver: true }).start()
+  const pan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, g) => g.dx < -10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+    onPanResponderMove: (_, g) => x.setValue(Math.min(0, g.dx)),
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderRelease: (_, g) => {
+      const { width: w, onDelete: remove } = latest.current
+      if (g.dx > -w * 0.35) { back(); return }
+      Animated.timing(x, { toValue: -w, duration: 180, useNativeDriver: true }).start(() => remove(back))
+    },
+    onPanResponderTerminate: back,
+  })).current
+  return (
+    <View style={{ backgroundColor: C.danger }}>
+      <View style={{ position: 'absolute', top: 0, bottom: 0, right: 20, justifyContent: 'center' }}>
+        <Text style={{ color: '#fff', fontWeight: '700' }}>🗑 Delete</Text>
+      </View>
+      <Animated.View style={{ backgroundColor: '#fff', transform: [{ translateX: x }] }} {...pan.panHandlers}>
+        {children}
+      </Animated.View>
+    </View>
+  )
+}
 
 export function ChatList({ navigation }) {
   const { on, user, refreshAll } = useApp()
@@ -19,9 +49,27 @@ export function ChatList({ navigation }) {
     const offs = [on('message:new', (m) => m.conversation_id && load()), on('conversations:changed', load), on('read', load)]
     return () => offs.forEach((f) => f())
   }, [on, load])
+  // Empty the search box when you leave the Chat tab.
+  useEffect(() => navigation.getParent()?.addListener('blur', () => setQ('')), [navigation])
   useLayoutEffect(() => {
     navigation.setOptions({ headerRight: () => <Pressable onPress={() => navigation.navigate('NewChat')} style={{ paddingHorizontal: 8 }}><Text style={{ color: C.brand, fontSize: 15, fontWeight: '600' }}>New chat</Text></Pressable> })
   }, [navigation])
+  // Removes the chat from your list only. It comes back if a new message arrives.
+  const deleteChat = (c, reset) => {
+    Alert.alert('Delete chat?', `"${c.title}" will be removed from your chat list.`, [
+      { text: 'Cancel', style: 'cancel', onPress: reset },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await patch(`/api/conversations/${c.id}`, { hidden: true })
+            setList((l) => l.filter((x) => x.id !== c.id))
+          } catch (e) { reset(); Alert.alert('Not deleted', e.message) }
+        },
+      },
+    ], { cancelable: false })
+  }
   if (list === null) return <Loading />
   const shown = list.filter((c) => !q || c.title.toLowerCase().includes(q.toLowerCase()))
   return (
@@ -33,22 +81,24 @@ export function ChatList({ navigation }) {
         renderItem={({ item: c }) => {
           const other = c.members.find((m) => m.id !== user.id) || c.members[0]
           return (
-            <Pressable style={s.listRow} onPress={() => navigation.navigate('Conversation', { id: c.id, title: c.title })}>
-              {c.kind === 'dm' ? <Avatar user={other} size={44} presence={other.presence} />
-                : <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#E3E6EF', alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 18 }}>👥</Text></View>}
-              <View style={{ flex: 1 }}>
-                <View style={[s.row, { justifyContent: 'space-between' }]}>
-                  <Text style={[s.title, c.unread ? { fontWeight: '800' } : null]} numberOfLines={1}>{c.title}</Text>
-                  <Text style={s.sub}>{timeShort(c.last_message_at)}</Text>
+            <SwipeRow onDelete={(reset) => deleteChat(c, reset)}>
+              <Pressable style={s.listRow} onPress={() => navigation.navigate('Conversation', { id: c.id, title: c.title })}>
+                {c.kind === 'dm' ? <Avatar user={other} size={44} presence={other.presence} />
+                  : <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#E3E6EF', alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 18 }}>👥</Text></View>}
+                <View style={{ flex: 1 }}>
+                  <View style={[s.row, { justifyContent: 'space-between' }]}>
+                    <Text style={[s.title, c.unread ? { fontWeight: '800' } : null]} numberOfLines={1}>{c.title}</Text>
+                    <Text style={s.sub}>{timeShort(c.last_message_at)}</Text>
+                  </View>
+                  <View style={[s.row, { justifyContent: 'space-between', marginTop: 2 }]}>
+                    <Text style={[s.sub, { flex: 1 }, c.unread ? { color: C.text, fontWeight: '600' } : null]} numberOfLines={1}>
+                      {c.last_message ? `${c.last_message.sender === user.name ? 'You' : c.last_message.sender.split(' ')[0]}: ${c.last_message.body}` : 'No messages yet'}
+                    </Text>
+                    {c.unread > 0 && <View style={s.badge}><Text style={s.badgeText}>{c.unread}</Text></View>}
+                  </View>
                 </View>
-                <View style={[s.row, { justifyContent: 'space-between', marginTop: 2 }]}>
-                  <Text style={[s.sub, { flex: 1 }, c.unread ? { color: C.text, fontWeight: '600' } : null]} numberOfLines={1}>
-                    {c.last_message ? `${c.last_message.sender === user.name ? 'You' : c.last_message.sender.split(' ')[0]}: ${c.last_message.body}` : 'No messages yet'}
-                  </Text>
-                  {c.unread > 0 && <View style={s.badge}><Text style={s.badgeText}>{c.unread}</Text></View>}
-                </View>
-              </View>
-            </Pressable>
+              </Pressable>
+            </SwipeRow>
           )
         }} />
     </View>

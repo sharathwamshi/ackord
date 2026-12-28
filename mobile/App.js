@@ -6,13 +6,18 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import * as Notifications from 'expo-notifications'
+import { Ionicons } from '@expo/vector-icons'
 import { post } from './src/api'
 import { AppProvider, useApp } from './src/store'
 import { Avatar, C, Loading } from './src/ui'
 import Login from './src/screens/Login'
 import { ChatList, Conversation, NewChat } from './src/screens/Chat'
+import { Activity } from './src/screens/Activity'
+import { CalendarList, NewMeeting } from './src/screens/Calendar'
+import { Calls } from './src/screens/Calls'
+import { CallHost, OpenCall } from './src/CallHost'
 import { Channel, TeamsList } from './src/screens/Teams'
-import { Activity, Assistant, CalendarList, Calls, Files, Meeting, MeetingDetail, More, Profile, openLink } from './src/screens/Other'
+import { Assistant, Files, MeetingDetail, More, Profile, openLink } from './src/screens/Other'
 
 const navRef = createNavigationContainerRef()
 const Tab = createBottomTabNavigator()
@@ -28,18 +33,20 @@ function makeStack(screens) {
 const ActivityStack = makeStack([['Activity', Activity, 'Activity']])
 const ChatStack = makeStack([['Chats', ChatList, 'Chat'], ['Conversation', Conversation, 'Chat'], ['NewChat', NewChat, 'New chat']])
 const TeamsStack = makeStack([['Teams', TeamsList, 'Teams'], ['Channel', Channel, 'Channel']])
-const CalendarStack = makeStack([['Calendar', CalendarList, 'Calendar'], ['MeetingDetail', MeetingDetail, 'Meeting']])
+const CalendarStack = makeStack([['Calendar', CalendarList, 'Calendar'], ['MeetingDetail', MeetingDetail, 'Meeting'], ['NewMeeting', NewMeeting, 'New meeting']])
 const MoreStack = makeStack([['More', More, 'More'], ['Calls', Calls, 'Calls'], ['Files', Files, 'Files'], ['Assistant', Assistant, 'Assistant'], ['Profile', Profile, 'Edit profile']])
 
-const ICON = { ActivityTab: '🔔', ChatTab: '💬', TeamsTab: '👥', CalendarTab: '📅', MoreTab: '☰' }
+const ICON = { ActivityTab: 'notifications', ChatTab: 'chatbubble-ellipses', TeamsTab: 'people', CalendarTab: 'calendar', MoreTab: 'menu' }
+const TAB_GREY = '#6B7280'
 
 function Tabs() {
   const { badges } = useApp()
   const badge = { ActivityTab: badges.activity, ChatTab: badges.chat, TeamsTab: badges.teams }
   return (
     <Tab.Navigator screenOptions={({ route }) => ({
-      headerShown: false, tabBarActiveTintColor: C.brand, tabBarInactiveTintColor: C.text3,
-      tabBarIcon: ({ focused }) => <Text style={{ fontSize: 20, opacity: focused ? 1 : 0.6 }}>{ICON[route.name]}</Text>,
+      headerShown: false, tabBarHideOnKeyboard: true, tabBarActiveTintColor: TAB_GREY, tabBarInactiveTintColor: TAB_GREY,
+      // Same grey everywhere. The tab you are on has a filled icon, the others an outline.
+      tabBarIcon: ({ focused }) => <Ionicons name={focused || route.name === 'MoreTab' ? ICON[route.name] : `${ICON[route.name]}-outline`} size={23} color={TAB_GREY} />,
       tabBarBadge: badge[route.name] > 0 ? badge[route.name] : undefined,
       tabBarBadgeStyle: { backgroundColor: C.danger, fontSize: 10 },
     })}>
@@ -96,10 +103,11 @@ function Main() {
         {session ? (
           <>
             <Root.Screen name="Main" component={Tabs} />
-            <Root.Screen name="Meeting" component={Meeting} options={{ presentation: 'fullScreenModal', headerShown: true, title: 'Meeting', headerStyle: { backgroundColor: '#111318' }, headerTintColor: '#fff' }} />
+            <Root.Screen name="Meeting" component={OpenCall} options={{ presentation: 'transparentModal', animation: 'none' }} />
           </>
         ) : <Root.Screen name="Login" component={Login} />}
       </Root.Navigator>
+      {session && <CallHost />}
       {session && <IncomingCall />}
     </NavigationContainer>
   )

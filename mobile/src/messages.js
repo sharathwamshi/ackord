@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { Alert, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StatusBar, Text, TextInput, View } from 'react-native'
 import * as DocumentPicker from 'expo-document-picker'
 import * as ImagePicker from 'expo-image-picker'
 import { api, fileUrl, get, patch, post, upload } from './api'
@@ -33,7 +33,14 @@ export function MessageText({ text, mine }) {
 
 export function MeetingCard({ id, navigation }) {
   const [m, setM] = useState(null)
-  useEffect(() => { get(`/api/meetings/${id}`).then(setM).catch(() => {}) }, [id])
+  const ended = m?.state === 'ended'
+  useEffect(() => {
+    const load = () => get(`/api/meetings/${id}`).then(setM).catch(() => {})
+    load()
+    if (ended) return undefined
+    const timer = setInterval(load, 10000)
+    return () => clearInterval(timer)
+  }, [id, ended])
   if (!m) return null
   return (
     <View style={[s.row, { backgroundColor: C.surface, borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 10, marginTop: 6, gap: 10, minWidth: 230, alignItems: 'center' }]}>
@@ -41,9 +48,11 @@ export function MeetingCard({ id, navigation }) {
         <Text style={s.title} numberOfLines={2} ellipsizeMode="tail">{m.title}</Text>
         <Text style={s.sub}>{m.is_call ? 'Call' : timeShort(m.start_at)}</Text>
       </View>
-      <Pressable onPress={() => navigation.navigate('Meeting', { id: m.id })} style={{ backgroundColor: C.brand, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
-        <Text style={{ color: '#fff', fontWeight: '600' }}>Join</Text>
-      </Pressable>
+      {ended ? <Text style={s.sub}>{m.is_call ? 'Call ended' : 'Meeting ended'}</Text> : (
+        <Pressable onPress={() => navigation.navigate('Meeting', { id: m.id })} style={{ backgroundColor: C.brand, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
+          <Text style={{ color: '#fff', fontWeight: '600' }}>{m.joined ? 'Rejoin' : 'Join now'}</Text>
+        </Pressable>
+      )}
     </View>
   )
 }
@@ -190,8 +199,31 @@ export function Composer({ target, parentId, onSent, placeholder = 'Type a messa
   )
 }
 
+// Keeps the message box just above the keyboard. It adds only as much space as the keyboard
+// still covers, and checks again whenever the screen resizes, so there is never a double gap.
 export function Screen({ children }) {
-  return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}>{children}</KeyboardAvoidingView>
+  const ref = useRef(null)
+  const keyboardTop = useRef(null)
+  const [covered, setCovered] = useState(0)
+  const measure = () => {
+    if (keyboardTop.current === null) return
+    ref.current?.measureInWindow((x, y, w, h) => {
+      // Android measures from below the status bar, but gives the keyboard position from the top of the screen.
+      const statusBar = Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0
+      if (keyboardTop.current !== null) setCovered(Math.max(0, y + h + statusBar - keyboardTop.current))
+    })
+  }
+  useEffect(() => {
+    let timer
+    const show = Keyboard.addListener('keyboardDidShow', (e) => {
+      keyboardTop.current = e.endCoordinates.screenY
+      clearTimeout(timer)
+      timer = setTimeout(measure, 150) // wait for the phone to finish moving the screen
+    })
+    const hide = Keyboard.addListener('keyboardDidHide', () => { clearTimeout(timer); keyboardTop.current = null; setCovered(0) })
+    return () => { clearTimeout(timer); show.remove(); hide.remove() }
+  }, [])
+  return <View ref={ref} collapsable={false} onLayout={measure} style={{ flex: 1, backgroundColor: C.bg, paddingBottom: covered }}>{children}</View>
 }
 
 export { ScrollView, patch }
