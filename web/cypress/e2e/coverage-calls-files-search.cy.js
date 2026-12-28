@@ -38,6 +38,50 @@ describe('Coverage additions: Calls, Files and Search', () => {
     cy.location('search').should('eq', '?video=1')
   })
 
+  it('creates a real instant meeting and exposes a shareable invite link', () => {
+    cy.intercept('POST', '/api/meetings/instant').as('instant')
+    cy.intercept('POST', '/api/meetings/*/join', (req) => {
+      const id = Number(req.url.match(/meetings\/(\d+)\/join/)?.[1])
+      req.reply({
+        statusCode: 200,
+        body: {
+          url: 'ws://127.0.0.1:7880',
+          token: 'e2e-test-token',
+          is_host: true,
+          meeting: {
+            id,
+            title: 'Cypress meeting',
+            join_url: `${Cypress.config('baseUrl')}/join/e2e-cypress-link`,
+            join_code: 'e2e-cypress-link',
+            channel_id: null,
+            conversation_id: null,
+          },
+        },
+      })
+    }).as('joinMeeting')
+
+    cy.visit('/app/calls')
+    cy.contains('button', 'Start a meeting and share the link').click()
+
+    cy.wait('@instant').then(({ request, response }) => {
+      expect(request.body.title).to.include("'s meeting")
+      expect(response.statusCode).to.eq(200)
+      expect(response.body.join_url).to.include('/join/')
+
+      const code = response.body.join_code
+      cy.request(`/api/public/meetings/${code}`).its('body').should((info) => {
+        expect(info.title).to.eq(request.body.title)
+        expect(info.guests_allowed).to.be.a('boolean')
+      })
+    })
+
+    cy.wait('@joinMeeting')
+    cy.contains('.prejoin-card', 'Cypress meeting').should('be.visible')
+    cy.contains('p', 'Check your camera and microphone, then join').should('be.visible')
+    cy.contains('button', 'Join now').should('be.visible')
+    cy.contains('button', 'End call').should('be.visible')
+  })
+
   it('N39 displays an incoming call and sends decline/accept actions to the matching meeting', () => {
     cy.createTestMember().then(({ user: member, temp_password }) => {
       return cy.window().its('localStorage').invoke('getItem', 'ackord.token').then((adminToken) => {
