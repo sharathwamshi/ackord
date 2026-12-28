@@ -42,9 +42,9 @@ function App() {
         <Route path="/reset-password/:token" element={<Public><ResetPassword /></Public>} />
         <Route path="/invite/:token" element={<Public><AcceptInvite /></Public>} />
         <Route path="/join/:code" element={<GuestJoin />} />
-        <Route path="/app/meet/:id" element={<Private><Meeting /></Private>} />
         <Route path="/app" element={<Private><Shell /></Private>}>
           <Route index element={<Navigate to="/app/activity" replace />} />
+          <Route path="meet/:id" element={<Meeting />} />
           <Route path="activity" element={<Activity />} />
           <Route path="chat" element={<Chat />} />
           <Route path="chat/:id" element={<Chat />} />

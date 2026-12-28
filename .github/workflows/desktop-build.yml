@@ -1,5 +1,5 @@
 # Builds the Ackord desktop installers for Windows, macOS and Linux on GitHub.
-# Push a tag like "desktop-v1.0.0" (or run it manually from the Actions tab),
+# Push a tag like "desktop-v1.0.2" (or run it manually from the Actions tab),
 # then download the installers from the run's "Artifacts" section.
 name: Build desktop apps
 on:

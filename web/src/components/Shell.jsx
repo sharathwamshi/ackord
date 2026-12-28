@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Bell, MessageSquare, Users, CalendarDays, Phone, Files, Sparkles, Shield, Search, LogOut, Settings,
+  Bell, MessageSquare, Users, CalendarDays, Phone, Files, Sparkles, Shield, Search, LogOut, Settings, HelpCircle,
   Bookmark, PhoneOff, Video, WifiOff, Check, X, Menu as MenuIcon,
   RefreshCw,
 } from 'lucide-react'
 import { patch, post } from '../api'
 import { useApp } from '../store'
 import { PRESENCE } from '../util'
-import { Avatar, Menu } from './ui'
+import { Avatar, Menu, Modal } from './ui'
 import { Logo } from '../pages/Auth'
+import { ActiveCall } from '../pages/Meeting'
 import SettingsModal from '../pages/Settings'
 import SavedModal from '../pages/Saved'
+import packageJson from '../../package.json'
 
 const NAV = [
   { to: '/app/activity', label: 'Activity', icon: Bell, badge: 'activity' },
@@ -23,9 +25,8 @@ const NAV = [
   { to: '/app/assistant', label: 'Assistant', icon: Sparkles },
 ]
 
-function StatusMenu() {
+function StatusMenu({ onOpenSettings }) {
   const { user, updateUser, logout, toast } = useApp()
-  const [settings, setSettings] = useState(false)
   const [saved, setSaved] = useState(false)
   const setStatus = async (status) => {
     try { updateUser(await patch('/api/auth/me', { status })) } catch (e) { toast(e.message, 'error') }
@@ -40,11 +41,10 @@ function StatusMenu() {
           </button>
         ))}
         <hr />
-        <button onClick={() => setSettings(true)}><Settings size={15} /> Settings and profile</button>
+        <button onClick={onOpenSettings}><Settings size={15} /> Settings and profile</button>
         <button onClick={() => setSaved(true)}><Bookmark size={15} /> Saved messages</button>
         <button onClick={logout}><LogOut size={15} /> Sign out</button>
       </Menu>
-      {settings && <SettingsModal onClose={() => setSettings(false)} />}
       {saved && <SavedModal onClose={() => setSaved(false)} />}
     </>
   )
@@ -53,6 +53,7 @@ function StatusMenu() {
 function IncomingCall() {
   const { incomingCall, setIncomingCall } = useApp()
   const nav = useNavigate()
+  const location = useLocation()
   const audio = useRef(null)
   useEffect(() => {
     if (!incomingCall) return
@@ -67,7 +68,10 @@ function IncomingCall() {
   if (!incomingCall) return null
   const c = incomingCall
   const decline = () => { post(`/api/calls/${c.meeting_id}/decline`).catch(() => {}); setIncomingCall(null) }
-  const accept = () => { setIncomingCall(null); nav(`/app/meet/${c.meeting_id}?video=${c.video ? 1 : 0}`) }
+  const accept = () => {
+    setIncomingCall(null)
+    nav(`/app/meet/${c.meeting_id}?video=${c.video ? 1 : 0}`, { state: { returnTo: location.pathname + location.search } })
+  }
   return (
     <div className="call-pop">
       <Avatar user={c.caller} size={56} />
@@ -104,15 +108,24 @@ export default function Shell() {
   const location = useLocation()
   const [q, setQ] = useState('')
   const [refreshing, setRefreshing] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const refreshLock = useRef(false)
+  const lastRefreshToast = useRef(0)
   const refresh = async () => {
-    if (refreshing) return
+    if (refreshLock.current) return
+    refreshLock.current = true
     setRefreshing(true)
     try {
       await refreshAll()
-      toast('Refreshed', 'info')
+      if (Date.now() - lastRefreshToast.current > 4200) {
+        toast('Refreshed', 'info')
+        lastRefreshToast.current = Date.now()
+      }
     } catch {
       toast('Could not refresh. Please try again.', 'error')
     } finally {
+      refreshLock.current = false
       setRefreshing(false)
     }
   }
@@ -131,7 +144,9 @@ export default function Shell() {
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [])
-  const items = user.role === 'admin' ? [...NAV, { to: '/app/admin', label: 'Admin', icon: Shield }] : NAV
+  const items = user.role === 'admin'
+    ? [...NAV.slice(0, -2), { to: '/app/admin', label: 'Admin', icon: Shield }, ...NAV.slice(-2)]
+    : NAV
   return (
     <div className="shell">
       <header className="topbar">
@@ -147,7 +162,8 @@ export default function Shell() {
             <RefreshCw size={15} className={refreshing ? 'spinning' : ''} />
             <span>Refresh</span>
           </button>
-          <StatusMenu />
+          <StatusMenu onOpenSettings={() => setSettingsOpen(true)} />
+          <span className="app-version" title={`Version ${packageJson.version}`}>v{packageJson.version}</span>
         </div>
       </header>
       <nav className="rail">
@@ -157,6 +173,14 @@ export default function Shell() {
             <span>{label}</span>
           </NavLink>
         ))}
+        <div className="rail-footer">
+          <button type="button" className={`rail-item ${settingsOpen ? 'active' : ''}`} onClick={() => setSettingsOpen(true)}>
+            <span className="rail-icon"><Settings size={21} /></span><span>Settings</span>
+          </button>
+          <button type="button" className="rail-item" onClick={() => setHelpOpen(true)}>
+            <span className="rail-icon"><HelpCircle size={21} /></span><span>Help</span>
+          </button>
+        </div>
       </nav>
       <main className="content"><Outlet /></main>
       <nav className="bottom-nav">
@@ -168,10 +192,23 @@ export default function Shell() {
         ))}
         <Menu align="right up" trigger={<button className="bn-item"><span className="rail-icon"><MenuIcon size={20} /></span><span>More</span></button>}>
           {items.slice(4).map(({ to, label, icon: Icon }) => <button key={to} onClick={() => nav(to)}><Icon size={16} /> {label}</button>)}
+          <hr />
+          <button onClick={() => setSettingsOpen(true)}><Settings size={16} /> Settings</button>
+          <button onClick={() => setHelpOpen(true)}><HelpCircle size={16} /> Help</button>
         </Menu>
       </nav>
       <IncomingCall />
       <LobbyRequests />
+      <ActiveCall />
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {helpOpen && (
+        <Modal title="Help" onClose={() => setHelpOpen(false)}>
+          <div className="stack">
+            <p>For sign-in, invitations, or workspace access, contact your Ackord administrator.</p>
+            <p className="muted">For help using chat, teams, meetings, or files, open the matching section from the sidebar.</p>
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }

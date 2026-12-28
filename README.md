@@ -76,7 +76,7 @@ Updates keep `.env`, the database and uploads, take a backup first, and only eve
 
 The desktop app opens `https://ackord.acknowledgerfirst.com` by default (set in `desktop/package.json` → `ackordServer`).
 
-* **Windows:** on a Windows PC with Node.js 20+: `cd desktop`, `npm install`, `npm run dist:win` → `desktop\dist\Ackord Setup 1.0.0.exe`
+* **Windows:** on a Windows PC with Node.js 20+: `cd desktop`, `npm install`, `npm run dist:win` → `desktop\dist\Ackord Setup 1.0.2.exe`
 * **macOS / Linux:** `npm run dist:mac` on a Mac, `npm run dist:linux` on Linux
 * **Or on GitHub:** push the repo → **Actions → Build desktop apps → Run workflow** → download from Artifacts
 * **Auto-update:** copy the built files (`*.exe`, `latest.yml`, …) to `/opt/ackord/downloads/desktop/` on the server.

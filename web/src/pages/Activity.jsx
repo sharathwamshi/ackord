@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AtSign, Reply, Heart, Users, CalendarDays, Bell, Phone, CheckCheck, RefreshCw, Trash2, Filter, ChevronDown, Check } from 'lucide-react'
+import { AtSign, Reply, Heart, Users, CalendarDays, Bell, Phone, CheckCheck, RefreshCw, Trash2 } from 'lucide-react'
 import { del, get, post } from '../api'
 import { useApp } from '../store'
 import { timeShort } from '../util'
-import { Avatar, Empty, Menu, Spinner } from '../components/ui'
+import { Avatar, Empty, Spinner } from '../components/ui'
 
 const ICON = { mention: AtSign, reply: Reply, reaction: Heart, team: Users, meeting: CalendarDays, call: Phone }
 const FILTERS = [
@@ -23,7 +23,7 @@ export function openLink(nav, link) {
   else if (p[0] === 'call') nav(`/app/meet/${p[1]}`)
 }
 
-export default function Activity() {
+export default function Activity({ title = 'Activity' }) {
   const { on, setBadges, refreshAll, toast } = useApp()
   const nav = useNavigate()
   const [list, setList] = useState(null)
@@ -71,20 +71,15 @@ export default function Activity() {
   return (
     <div className="page narrow">
       <div className="page-head">
-        <h2>Activity</h2>
+        <h2>{title}</h2>
         <div className="row gap-sm">
-          <div className="activity-filter-menu">
-            <Menu trigger={<button className="btn sm" aria-label={`Filter activity: ${FILTERS.find(([value]) => value === filter)?.[1] || 'All'}`}>
-              <Filter size={14} /> {FILTERS.find(([value]) => value === filter)?.[1] || 'All'} <ChevronDown size={14} />
-            </button>}>
-              {FILTERS.map(([value, label]) => (
-                <button key={value} type="button" onClick={() => setFilter(value)}>
-                  {filter === value ? <Check size={14} /> : <span className="menu-icon-space" />}{label}
-                </button>
-              ))}
-              <button className="danger" type="button" disabled={!list?.length} onClick={clearAll}><Trash2 size={14} /> Clear all</button>
-            </Menu>
-          </div>
+          <select className="btn sm activity-filter-select" aria-label="Filter activity" value={filter}
+            onChange={(e) => setFilter(e.target.value)}>
+            {FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+          <button className="btn sm danger-outline" type="button" disabled={!list?.length} onClick={clearAll}>
+            <Trash2 size={14} /> Clear all
+          </button>
           <button className="btn sm" type="button" onClick={refresh} disabled={refreshing} title="Refresh activity">
             <RefreshCw size={14} className={refreshing ? 'spinning' : ''} /> Refresh
           </button>

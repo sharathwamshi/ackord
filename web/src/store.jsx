@@ -18,6 +18,8 @@ export function AppProvider({ children }) {
   const socketRef = useRef(null)
   const listeners = useRef({})
   const [incomingCall, setIncomingCall] = useState(null)
+  const [activeCall, setActiveCall] = useState(null)
+  const [callMinimized, setCallMinimized] = useState(false)
   const [lobby, setLobby] = useState([])
 
   const toast = useCallback((text, kind = 'info') => {
@@ -60,6 +62,9 @@ export function AppProvider({ children }) {
     setToken(null)
     socketRef.current && socketRef.current.disconnect()
     setSession(null)
+    setIncomingCall(null)
+    setActiveCall(null)
+    setCallMinimized(false)
   }, [])
 
   // restore session
@@ -84,7 +89,7 @@ export function AppProvider({ children }) {
     s.on('connect', () => setConnected(true))
     s.on('disconnect', () => setConnected(false))
     const forward = ['message:new', 'message:update', 'typing', 'teams:changed', 'conversations:changed',
-      'meetings:changed', 'read', 'meeting:active', 'call:declined', 'lobby:resolved']
+      'meetings:changed', 'meeting:ended', 'read', 'meeting:active', 'call:declined', 'lobby:resolved']
     forward.forEach((ev) => s.on(ev, (d) => fire(ev, d)))
     s.on('presence', (d) => {
       presenceLog.current = [...presenceLog.current.filter((e) => Date.now() - e.at < 60000), { ...d, at: Date.now() }]
@@ -101,6 +106,7 @@ export function AppProvider({ children }) {
     s.on('message:new', (m) => {
       if (m.sender && m.sender.id !== session.user.id) {
         refreshBadges()
+        if (m.conversation_id) post(`/api/messages/${m.id}/delivered`).catch(() => {})
         if (m.conversation_id && m.kind !== 'system') notifySystem(m.sender.name, m.body || 'Sent a file')
       }
     })
@@ -157,9 +163,10 @@ export function AppProvider({ children }) {
   const value = useMemo(() => ({
     session, user: session && session.user, tenant: session && session.tenant, booting, login, logout,
     people, refreshPeople, badges, refreshBadges, refreshAll, setBadges, toast, toasts, on, emit, connected,
-    updateUser, markRead, incomingCall, setIncomingCall, lobby, setLobby,
+    updateUser, markRead, incomingCall, setIncomingCall, activeCall, setActiveCall, callMinimized, setCallMinimized,
+    lobby, setLobby,
   }), [session, booting, login, logout, people, refreshPeople, badges, refreshBadges, refreshAll, toast, toasts, on, emit,
-    connected, updateUser, markRead, incomingCall, lobby])
+    connected, updateUser, markRead, incomingCall, activeCall, callMinimized, lobby])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

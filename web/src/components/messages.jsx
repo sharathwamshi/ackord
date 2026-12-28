@@ -1,14 +1,14 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Paperclip, Send, Smile, AtSign, Bookmark, Pencil, Trash2, Pin, Reply, MoreHorizontal, CheckCheck,
-  FileText, FileImage, FileVideo, FileSpreadsheet, FileArchive, Presentation, Download, Video, AlertCircle, X,
+  FileText, FileImage, FileVideo, FileSpreadsheet, FileArchive, Presentation, Download, Forward, Video, AlertCircle, X, Check,
   Phone,
 } from 'lucide-react'
-import { del, fileUrl, get, patch, post, uploadFile } from '../api'
+import { del, downloadFile, fileUrl, get, patch, post, uploadFile } from '../api'
 import { useApp } from '../store'
 import { bytes, fileKind, timeFull, timeShort, copyText } from '../util'
-import { Avatar, Menu } from './ui'
+import { Avatar, Menu, Modal, Spinner } from './ui'
 
 export const QUICK_EMOJI = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 const EMOJI = ['😀', '😄', '😊', '😉', '😍', '🤩', '😎', '🤔', '😅', '😂', '🙂', '🙃', '😴', '😢', '😮', '😡',
@@ -55,7 +55,68 @@ export function MessageText({ text }) {
 
 const KIND_ICON = { image: FileImage, video: FileVideo, pdf: FileText, doc: FileText, sheet: FileSpreadsheet, slides: Presentation, zip: FileArchive, file: FileText }
 
+function ForwardMessageModal({ message, onClose }) {
+  const { toast, user } = useApp()
+  const [conversations, setConversations] = useState(null)
+  const [filter, setFilter] = useState('')
+  const [selectedId, setSelectedId] = useState(null)
+  const [sending, setSending] = useState(false)
+  const visible = (conversations || []).filter((conversation) =>
+    conversation.title.toLowerCase().includes(filter.toLowerCase()))
+
+  useEffect(() => {
+    get('/api/conversations').then(setConversations).catch((error) => {
+      toast(error.message, 'error')
+      setConversations([])
+    })
+  }, [toast])
+
+  const forward = async () => {
+    if (!selectedId || sending) return
+    setSending(true)
+    try {
+      await post(`/api/messages/${message.id}/forward`, { conversation_id: selectedId })
+      toast('Message forwarded.')
+      onClose()
+    } catch (error) {
+      toast(error.message, 'error')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <Modal title="Forward message" onClose={onClose} footer={
+      <>
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={!selectedId || sending} onClick={forward}>
+          {sending ? 'Forwarding…' : 'Forward'}
+        </button>
+      </>
+    }>
+      <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Find a chat" aria-label="Find a chat" />
+      <div className="forward-chat-list">
+        {conversations === null ? <Spinner label="Loading chats…" /> : visible.length ? visible.map((conversation) => {
+          const other = conversation.members.find((member) => member.id !== user.id) || conversation.members[0]
+          return (
+            <button key={conversation.id} type="button"
+              className={`forward-chat-option ${selectedId === conversation.id ? 'selected' : ''}`}
+              onClick={() => setSelectedId(conversation.id)}>
+              {conversation.kind === 'dm' ? <Avatar user={other} size={32} />
+                : <span className="avatar group" style={{ width: 32, height: 32 }}>G</span>}
+              <span className="ellipsis">{conversation.title}</span>
+            </button>
+          )
+        }) : <p className="muted">No chats found.</p>}
+      </div>
+    </Modal>
+  )
+}
+
 export function FileChip({ f }) {
+  const { toast } = useApp()
+  const [downloading, setDownloading] = useState(false)
+  const [downloaded, setDownloaded] = useState(false)
   const k = fileKind(f.mime, f.filename)
   const Icon = KIND_ICON[k]
   if (k === 'image') {
@@ -72,7 +133,21 @@ export function FileChip({ f }) {
         <a href={fileUrl(f.id, true)} target="_blank" rel="noreferrer" className="file-name">{f.filename}</a>
         <small>{bytes(f.size)}</small>
       </div>
-      <a className="icon-btn" href={fileUrl(f.id)} title="Download"><Download size={16} /></a>
+      <button className="icon-btn" type="button" disabled={downloading} title={downloaded ? 'Downloaded' : 'Download'}
+        aria-label={downloaded ? `${f.filename} downloaded` : `Download ${f.filename}`}
+        onClick={async () => {
+          setDownloading(true)
+          try {
+            await downloadFile(f.id, f.filename)
+            setDownloaded(true)
+          } catch (e) {
+            toast(e.message, 'error')
+          } finally {
+            setDownloading(false)
+          }
+        }}>
+        {downloaded ? <Check size={16} /> : <Download size={16} />}
+      </button>
     </div>
   )
 }
@@ -80,16 +155,24 @@ export function FileChip({ f }) {
 export function MeetingCard({ id }) {
   const [m, setM] = useState(null)
   const nav = useNavigate()
+  const location = useLocation()
+  const { on } = useApp()
   useEffect(() => { get(`/api/meetings/${id}`).then(setM).catch(() => {}) }, [id])
+  useEffect(() => on('meeting:ended', (event) => {
+    if (String(event.meeting_id) === String(id)) setM((current) => current && { ...current, end_at: event.end_at })
+  }), [id, on])
   if (!m) return null
+  const ended = m.is_call && Boolean(m.end_at)
   return (
     <div className="meeting-card">
       <div className="meeting-card-icon">{m.is_call ? <Phone size={18} /> : <Video size={18} />}</div>
       <div className="grow">
         <b>{m.title}</b>
-        <small>{m.is_instant || m.is_call ? 'Started ' + timeShort(m.start_at) : timeFull(m.start_at)}</small>
+        <small>{ended ? 'Ended' : m.is_instant || m.is_call ? 'Started ' + timeShort(m.start_at) : timeFull(m.start_at)}</small>
       </div>
-      <button className="btn primary sm" onClick={() => nav(`/app/meet/${m.id}`)}>Join</button>
+      {ended
+        ? <button className="btn sm" disabled>Ended</button>
+        : <button className="btn primary sm" onClick={() => nav(`/app/meet/${m.id}`, { state: { returnTo: location.pathname + location.search } })}>Join</button>}
     </div>
   )
 }
@@ -101,12 +184,25 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
   const [draft, setDraft] = useState(m.body)
   const [openReaction, setOpenReaction] = useState(null)
   const [saved, setSaved] = useState(Boolean(m.saved))
+  const [forwardOpen, setForwardOpen] = useState(false)
   const mine = m.sender && m.sender.id === user.id
   const meetingIds = [...(m.body || '').matchAll(/\[meeting:(\d+)\]/g)].map((x) => x[1])
+  const readBy = m.read_by || []
+  const deliveredBy = m.delivered_by || []
+  const read = readBy.length > 0
+  const delivered = read || deliveredBy.length > 0
+  const status = mine && (
+    <small className={`message-status ${read ? 'read' : ''}`}
+      title={read ? `Seen by ${readBy.map((p) => p.name).join(', ')}` : delivered ? 'Delivered' : 'Sent'}>
+      {delivered ? <CheckCheck size={14} /> : <Check size={14} />}
+    </small>
+  )
 
   useEffect(() => { setSaved(Boolean(m.saved)) }, [m.saved])
 
-  const react = (emoji) => post(`/api/messages/${m.id}/react`, { emoji }).catch((e) => toast(e.message, 'error'))
+  const react = async (emoji, remove = false) => {
+    try { await post(`/api/messages/${m.id}/react`, { emoji, remove }); return true } catch (e) { toast(e.message, 'error'); return false }
+  }
   const save = async () => {
     try {
       const r = await post(`/api/messages/${m.id}/save`)
@@ -115,6 +211,26 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
     } catch (e) { toast(e.message, 'error') }
   }
   const pin = () => post(`/api/messages/${m.id}/pin`).catch((e) => toast(e.message, 'error'))
+  const downloadMessage = async () => {
+    try {
+      if (m.files?.length) {
+        for (const file of m.files) await downloadFile(file.id, file.filename)
+      } else {
+        const content = [m.subject, (m.body || '').replace(/\n?\[meeting:\d+\]/g, '')].filter(Boolean).join('\n\n')
+        const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `message-${m.id}.txt`
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }
+      toast(m.files?.length ? 'Message files downloaded.' : 'Message downloaded.')
+    } catch (error) {
+      toast(error.message, 'error')
+    }
+  }
   const remove = async () => {
     if (!window.confirm('Delete this message?')) return
     del(`/api/messages/${m.id}`).catch((e) => toast(e.message, 'error'))
@@ -138,16 +254,12 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
       <div className="msg-main">
         <div className="msg-head">
           {!(bubble && mine) && <b>{m.sender.name}</b>}
-          <span className="muted" title={timeFull(m.created_at)}>{timeShort(m.created_at)}</span>
+          {!bubble && <span className="muted" title={timeFull(m.created_at)}>{timeShort(m.created_at)}</span>}
           {m.edited && !m.deleted && <span className="muted">Edited</span>}
           {saved && <small className="saved-indicator" title="Saved"><Bookmark size={12} /> Saved</small>}
           {m.pinned && <span className="tag"><Pin size={11} /> Pinned</span>}
           {m.important && <span className="tag danger"><AlertCircle size={11} /> Important</span>}
-          {mine && m.read_by?.length > 0 && (
-            <small className="read-receipt" title={`Seen by ${m.read_by.map((p) => p.name).join(', ')}`}>
-              <CheckCheck size={13} /> Seen
-            </small>
-          )}
+          {!bubble && status}
         </div>
         <div className="msg-content">
           {m.subject && <div className="msg-subject">{m.subject}</div>}
@@ -162,6 +274,12 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
           {m.kind === 'call' && meetingIds.map((id) => <MeetingCard key={id} id={id} />)}
           {m.files && m.files.length > 0 && <div className="files">{m.files.map((f) => <FileChip key={f.id} f={f} />)}</div>}
         </div>
+        {bubble && (
+          <div className={`msg-meta ${mine ? 'mine' : ''}`}>
+            <span className="muted" title={timeFull(m.created_at)}>{timeShort(m.created_at)}</span>
+            {status}
+          </div>
+        )}
         {m.reactions && m.reactions.length > 0 && (
           <div className="reactions">
             {m.reactions.map((r) => (
@@ -186,7 +304,9 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
                       </span>
                     ))}
                     {r.user_ids.includes(user.id) && (
-                      <button type="button" className="reaction-remove" onClick={() => { react(r.emoji); setOpenReaction(null) }}>Remove your reaction</button>
+                      <button type="button" className="reaction-remove" onClick={async () => {
+                        if (await react(r.emoji, true)) setOpenReaction(null)
+                      }}>Remove your reaction</button>
                     )}
                   </div>
                 )}
@@ -199,17 +319,20 @@ export function MessageItem({ m, compact = false, onReply, canThread = false, bu
         <div className="msg-actions">
           {QUICK_EMOJI.slice(0, 4).map((e) => <button key={e} onClick={() => react(e)} title="React">{e}</button>)}
           {canThread && onReply && <button onClick={onReply} title="Reply"><Reply size={15} /></button>}
-          <Menu trigger={<button title="More"><MoreHorizontal size={15} /></button>}>
-            {QUICK_EMOJI.slice(4).map((e) => <button key={e} onClick={() => react(e)}>{e} React</button>)}
+          <Menu portal trigger={<button title="More"><MoreHorizontal size={15} /></button>}>
+            {QUICK_EMOJI.slice(4).map((e) => <button key={e} onClick={() => react(e)}><span className="menu-emoji">{e}</span>React</button>)}
             <button onClick={save}><Bookmark size={15} /> {saved ? 'Unsave' : 'Save'}</button>
             <button onClick={pin}><Pin size={15} /> {m.pinned ? 'Unpin' : 'Pin'}</button>
             <button onClick={() => { copyText(m.body || '').then((ok) => toast(ok ? 'Copied.' : 'Couldn\u2019t copy automatically \u2014 select the text and press Ctrl+C.', ok ? 'info' : 'error')) }}><FileText size={15} /> Copy text</button>
+            <button onClick={downloadMessage}><Download size={15} /> Download</button>
+            <button onClick={() => setForwardOpen(true)}><Forward size={15} /> Forward</button>
             {mine && <button onClick={() => { setDraft(m.body); setEditing(true) }}><Pencil size={15} /> Edit</button>}
             {(mine || user.role === 'admin') && (tenant.allow_message_delete || user.role === 'admin') &&
               <button className="danger" onClick={remove}><Trash2 size={15} /> Delete</button>}
           </Menu>
         </div>
       )}
+      {forwardOpen && <ForwardMessageModal message={m} onClose={() => setForwardOpen(false)} />}
     </div>
   )
 }
@@ -313,7 +436,8 @@ export function Composer({ target, placeholder = 'Type a message', members, pare
         <input className="subject-input" placeholder="Add a subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
       )}
       {important && <div className="important-flag"><AlertCircle size={14} /> Marked as important <button onClick={() => setImportant(false)}><X size={12} /></button></div>}
-      <textarea ref={ta} rows={1} value={text} onChange={onChange} onKeyDown={onKey} placeholder={placeholder} spellCheck={false}
+      <textarea ref={ta} rows={1} value={text} onChange={onChange} onKeyDown={onKey} placeholder={placeholder}
+        spellCheck={false} autoCorrect="off" autoCapitalize="off"
         onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); addFiles(f) } }} />
       {(files.length > 0 || uploading) && (
         <div className="pending-files">

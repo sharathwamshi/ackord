@@ -74,6 +74,10 @@ export function MessageRow({ m, navigation, bubble, onReply }) {
         <View style={[s.row, { gap: 6, marginBottom: 2 }]}>
           {!right && <Text style={{ fontWeight: '600', fontSize: 13, color: C.text }}>{m.sender.name}</Text>}
           <Text style={{ fontSize: 11, color: C.text3 }}>{timeShort(m.created_at)}{m.edited ? ' · Edited' : ''}</Text>
+          {right ? <Text style={{ color: m.read_by?.length ? C.brand : C.text3, fontSize: 12 }}
+            accessibilityLabel={m.read_by?.length ? 'Seen' : m.delivered_by?.length ? 'Delivered' : 'Sent'}>
+            {m.read_by?.length || m.delivered_by?.length ? '✓✓' : '✓'}
+          </Text> : null}
           {m.important && <Text style={{ fontSize: 11, color: C.danger, fontWeight: '700' }}>IMPORTANT</Text>}
         </View>
         <View style={bubble ? { backgroundColor: right ? C.brandSoft : C.surface, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 7 } : null}>

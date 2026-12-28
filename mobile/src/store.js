@@ -64,7 +64,13 @@ export function AppProvider({ children }) {
     const s = io(getServer(), { auth: { token: getToken() }, transports: ['websocket'] })
     sock.current = s
     ;['message:new', 'message:update', 'typing', 'teams:changed', 'conversations:changed', 'meetings:changed', 'notification', 'read']
-      .forEach((ev) => s.on(ev, (d) => { fire(ev, d); if (ev !== 'typing') refreshBadges() }))
+      .forEach((ev) => s.on(ev, (d) => {
+        fire(ev, d)
+        if (ev !== 'typing') refreshBadges()
+        if (ev === 'message:new' && d.conversation_id && d.sender?.id !== session.user.id) {
+          post(`/api/messages/${d.id}/delivered`).catch(() => {})
+        }
+      }))
     s.on('presence', (d) => setPeople((p) => (p[d.user_id] ? { ...p, [d.user_id]: { ...p[d.user_id], presence: d.presence, status_message: d.status_message } } : p)))
     s.on('call:incoming', setIncomingCall)
     const sub = AppState.addEventListener('change', (st) => {

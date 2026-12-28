@@ -93,17 +93,29 @@ export function Conversation({ route, navigation }) {
 
   useEffect(() => {
     get(`/api/conversations/${id}`).then(setConv).catch(() => {})
-    get(`/api/conversations/${id}/messages`).then((d) => setMsgs(d.messages)).catch(() => setMsgs([]))
+    get(`/api/conversations/${id}/messages`).then((d) => {
+      setMsgs(d.messages)
+      d.messages.forEach((m) => {
+        if (m.sender?.id !== user.id && !m.delivered_by?.some((person) => person.id === user.id)) {
+          post(`/api/messages/${m.id}/delivered`).catch(() => {})
+        }
+      })
+    }).catch(() => setMsgs([]))
     markRead({ conversation_id: id })
-  }, [id, markRead])
+  }, [id, markRead, user.id])
   useEffect(() => {
     const up = (m) => {
       if (m.conversation_id !== id) return
       setMsgs((l) => (l ? (l.some((x) => x.id === m.id) ? l.map((x) => (x.id === m.id ? m : x)) : [...l, m]) : l))
       markRead({ conversation_id: id })
     }
+    const reloadOnRead = (data) => {
+      if (data?.conversation_id === id) {
+        get(`/api/conversations/${id}/messages`).then((d) => setMsgs(d.messages)).catch(() => {})
+      }
+    }
     let t
-    const offs = [on('message:new', up), on('message:update', up), on('typing', (d) => {
+    const offs = [on('message:new', up), on('message:update', up), on('read', reloadOnRead), on('typing', (d) => {
       if (d.conversation_id !== id) return
       setTyping(`${d.name} is typing…`); clearTimeout(t); t = setTimeout(() => setTyping(''), 3500)
     })]
