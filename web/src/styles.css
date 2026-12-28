@@ -87,6 +87,7 @@ select { width: auto; padding-right: 28px; }
 .field-label { font-weight: 500; font-size: 13px; color: var(--text-2); }
 .field-hint { font-size: 12px; color: var(--text-3); }
 .form-error { background: #FEF2F2; color: var(--danger); border: 1px solid #FBD5D5; padding: 9px 12px; border-radius: 8px; font-size: 13px; }
+.activity-error { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin: 16px; }
 .form-success { background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; padding: 9px 12px; border-radius: 8px; font-size: 13px; }
 .info-box { background: var(--brand-soft); padding: 10px 12px; border-radius: 8px; font-size: 13px; }
 .grid3 { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 10px; }

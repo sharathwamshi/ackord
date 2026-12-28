@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Users, MessageSquare, Video, HardDrive, Copy, MoreHorizontal, UserPlus, CheckCircle2, XCircle, Wifi } from 'lucide-react'
+import { Users, MessageSquare, Video, HardDrive, Copy, MoreHorizontal, UserPlus, CheckCircle2, XCircle, Wifi, Mail, Send } from 'lucide-react'
 import { del, get, patch, post } from '../api'
 import { useApp } from '../store'
 import { bytes, timeFull, timeShort, copyText } from '../util'
@@ -28,7 +28,7 @@ function Overview() {
         <h4>Services</h4>
         <Check ok={o.rtc_configured} label="Meetings and calls" hint="Add LIVEKIT settings to the server .env file" />
         <Check ok={o.ai_configured} label="AI assistant" hint="Add ANTHROPIC_API_KEY to the server .env file" />
-        <Check ok={o.email_configured} label="Email invitations" hint="Add SMTP settings to send invites by email (invite links still work)" />
+        <Check ok={o.email_configured} label="Email invitations" hint="Configure SMTP in Admin settings or set server SMTP_* values (invite links still work)" />
       </div>
     </div>
   )
@@ -197,7 +197,36 @@ function TeamsAdmin() {
 function OrgSettings() {
   const { tenant, toast } = useApp()
   const [f, setF] = useState({ ...tenant })
+  const [smtp, setSmtp] = useState({
+    host: '', port: 587, username: '', password: '', from_address: '',
+    security: 'starttls', password_configured: false, clear_password: false,
+  })
+  const [smtpReady, setSmtpReady] = useState(false)
+  const [smtpBusy, setSmtpBusy] = useState(false)
+  const [testEmail, setTestEmail] = useState('')
+  useEffect(() => {
+    get('/api/admin/smtp').then((r) => {
+      setSmtp({ ...r, password: '', clear_password: false })
+      setSmtpReady(true)
+    }).catch((e) => toast(e.message, 'error'))
+  }, [toast])
   const save = async () => { try { await patch('/api/admin/tenant', f); toast('Settings saved.') } catch (e) { toast(e.message, 'error') } }
+  const saveSmtp = async () => {
+    setSmtpBusy(true)
+    try {
+      const { password, clear_password, ...fields } = smtp
+      const saved = await patch('/api/admin/smtp', { ...fields, password, clear_password })
+      setSmtp({ ...saved, password: '', clear_password: false })
+      toast('SMTP settings saved.')
+    } catch (e) { toast(e.message, 'error') } finally { setSmtpBusy(false) }
+  }
+  const sendTest = async () => {
+    setSmtpBusy(true)
+    try {
+      await post('/api/admin/smtp/test', { email: testEmail })
+      toast('Test email sent.')
+    } catch (e) { toast(e.message, 'error') } finally { setSmtpBusy(false) }
+  }
   return (
     <div className="stack narrow-form">
       <Field label="Organisation name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
@@ -209,6 +238,32 @@ function OrgSettings() {
       <Toggle label="Guests can join meetings from a link" checked={f.allow_guests} onChange={(v) => setF({ ...f, allow_guests: v })} />
       <Toggle label="People can delete their own messages" checked={f.allow_message_delete} onChange={(v) => setF({ ...f, allow_message_delete: v })} />
       <button className="btn primary" onClick={save}>Save settings</button>
+      <div className="card stack">
+        <h4><Mail size={16} /> Email (SMTP)</h4>
+        {smtpReady && smtp.using_environment && <p className="muted small">Server environment SMTP is active until you save an organization-specific configuration.</p>}
+        <Field label="SMTP host"><input value={smtp.host} onChange={(e) => setSmtp({ ...smtp, host: e.target.value })} placeholder="smtp.example.com" /></Field>
+        <div className="row gap">
+          <Field label="Port"><input type="number" min="1" max="65535" value={smtp.port} onChange={(e) => setSmtp({ ...smtp, port: e.target.value })} /></Field>
+          <Field label="Security">
+            <select value={smtp.security} onChange={(e) => setSmtp({ ...smtp, security: e.target.value })}>
+              <option value="starttls">STARTTLS</option>
+              <option value="ssl">SSL/TLS</option>
+              <option value="none">None</option>
+            </select>
+          </Field>
+        </div>
+        <Field label="Username (optional)"><input autoComplete="username" value={smtp.username} onChange={(e) => setSmtp({ ...smtp, username: e.target.value })} /></Field>
+        <Field label="Password" hint={smtp.using_environment ? 'Server credentials are not returned to this dashboard. Enter the password to save it with this organization-specific configuration.' : smtp.password_configured ? 'A password is saved. Leave blank to keep it unchanged.' : 'Leave blank if your SMTP server does not require authentication.'}>
+          <input type="password" autoComplete="new-password" value={smtp.password} onChange={(e) => setSmtp({ ...smtp, password: e.target.value, clear_password: false })} />
+        </Field>
+        {smtp.password_configured && <Toggle label="Remove saved password" checked={smtp.clear_password} onChange={(v) => setSmtp({ ...smtp, clear_password: v, password: '' })} />}
+        <Field label="From address"><input value={smtp.from_address} onChange={(e) => setSmtp({ ...smtp, from_address: e.target.value })} placeholder="Ackord <no-reply@example.com>" /></Field>
+        <button className="btn primary" disabled={!smtpReady || smtpBusy} onClick={saveSmtp}>{smtpBusy ? 'Saving…' : 'Save SMTP settings'}</button>
+        <div className="row gap">
+          <Field label="Send a test email to"><input type="email" value={testEmail} onChange={(e) => setTestEmail(e.target.value)} placeholder="you@example.com" /></Field>
+          <button className="btn" disabled={!smtpReady || smtpBusy || !testEmail.trim()} onClick={sendTest}><Send size={14} /> Send test</button>
+        </div>
+      </div>
     </div>
   )
 }

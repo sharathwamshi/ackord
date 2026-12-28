@@ -99,6 +99,7 @@ def forgot_password():
             "Reset your Ackord password",
             f"Reset your Ackord password using this link:\n\n"
             f"{public_url}/reset-password/{token}\n\nThis link expires in 1 hour.",
+            tenant_id=user.tenant_id,
         )
     return jsonify({"ok": True, "message": "If that email is registered, a password reset link has been sent."})
 

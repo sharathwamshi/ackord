@@ -1,7 +1,12 @@
 node_modules/
+.venv/
 .env
 backend/uploads/
 backend/*.db
+web/cypress/screenshots/
+web/cypress/videos/
+web/cypress/downloads/
+web/cypress/.tmp/
 desktop/dist/
 mobile/.expo/
 mobile/android/

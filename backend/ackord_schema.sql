@@ -21,6 +21,20 @@ CREATE TABLE IF NOT EXISTS tenants (
 	UNIQUE (slug)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS smtp_configurations (
+	tenant_id INTEGER NOT NULL,
+	host VARCHAR(255) NOT NULL,
+	port INTEGER NOT NULL DEFAULT 587,
+	username VARCHAR(255),
+	password_encrypted TEXT,
+	from_address VARCHAR(255) NOT NULL,
+	security VARCHAR(12) NOT NULL DEFAULT 'starttls',
+	created_at DATETIME,
+	updated_at DATETIME,
+	PRIMARY KEY (tenant_id),
+	FOREIGN KEY(tenant_id) REFERENCES tenants (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS users (
 	id INTEGER NOT NULL AUTO_INCREMENT, 
 	tenant_id INTEGER NOT NULL, 

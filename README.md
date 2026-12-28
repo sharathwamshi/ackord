@@ -59,16 +59,44 @@ Production address: **https://ackord.acknowledgerfirst.com**
 | Live logs | `sudo journalctl -u ackord -f` |
 | Restart after editing `.env` | `sudo systemctl restart ackord` |
 | Back up now | `sudo /opt/ackord/deploy/backup.sh` |
-| Update to a new version | unzip the new version to e.g. `~/ackord-new`, then `sudo bash /opt/ackord/deploy/update.sh ~/ackord-new` |
+| Update to a new version | in your git checkout: `git pull && sudo bash deploy/deploy.sh` (see below) |
 
 Updates keep `.env`, the database and uploads, take a backup first, and only ever **add** database tables.
+
+### Updating from git (`deploy/deploy.sh`)
+
+Keep a git checkout of this repo on the server (for example `~/ackord`), then for every update:
+
+```
+cd ~/ackord
+git pull
+sudo bash deploy/deploy.sh          # or: sudo bash deploy/deploy.sh --pull
+```
+
+The script reads the install location, port, Python environment and service user from
+`/etc/systemd/system/ackord.service`, so it works wherever Ackord was installed. It then:
+
+1. checks the new code compiles and refuses SQL migrations that would delete data (`DROP`, `TRUNCATE`, `DELETE FROM`)
+2. rebuilds the web app if `web/src` is newer than `web/dist` and Node.js 20+ is installed (built outside the checkout, so `git pull` stays clean)
+3. backs up the database, uploads, `.env` and the current code (`/var/backups/ackord`)
+4. applies `backend/ackord_schema.sql` and every new file in `backend/migrations/` exactly once (recorded in the `ackord_migrations` table)
+5. installs Python packages, copies the code (keeps `.env` and uploads), updates the nginx site only if its template changed
+6. restarts Ackord and checks `/api/health`; if the new version doesn't start, the previous code is restored automatically
+
+Options: `--pull`, `--skip-build`, `--skip-nginx`, `--yes`. Log: `/var/log/ackord-deploy.log`.
+
+**Database changes:** add a new file to `backend/migrations/` named `YYYY_MM_DD_what_it_does.sql`, using
+`CREATE TABLE IF NOT EXISTS` / `ALTER TABLE … ADD COLUMN`. Never edit a migration that has already been deployed;
+add a new one. New tables should also be added to `backend/ackord_schema.sql` for fresh installs.
 
 ### Optional services (edit `/opt/ackord/backend/.env`, then restart)
 
 | Feature | Setting |
 | --- | --- |
 | AI assistant | `ANTHROPIC_API_KEY` |
-| Email invites and meeting invitations | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` |
+| Email invites and meeting invitations | Configure SMTP in Admin → Settings; server `SMTP_*` values remain as the fallback |
+
+Organization SMTP passwords are encrypted with the server `SECRET_KEY`. Keep that key stable; changing it makes saved SMTP passwords unreadable. To migrate an existing database manually, apply `backend/migrations/2026_12_17_add_smtp_configurations.sql`.
 
 ---
 
@@ -90,6 +118,20 @@ The app signs in to `https://ackord.acknowledgerfirst.com` by default (`mobile/a
 
 ## 4. Local test on a Windows PC
 
-1. XAMPP: start MySQL, import `backend/ackord_schema.sql` in phpMyAdmin.
+1. XAMPP: start MySQL, import `backend/ackord_schema.sql` in phpMyAdmin. For an existing database, apply `backend/migrations/2026_12_17_add_smtp_configurations.sql`.
 2. `cd backend`, `pip install -r requirements.txt`, `copy .env.example .env`, set `DATABASE_URL=mysql+pymysql://root:@localhost:3306/ackord?charset=utf8mb4` and `PUBLIC_WEB_URL=http://localhost:5000`.
 3. `python run.py` → open http://localhost:5000
+
+## 5. Jenkins CI
+
+The root `Jenkinsfile` installs the backend Python requirements and web npm
+dependencies, builds the web app, then runs the isolated Cypress E2E suite.
+The Jenkins agent needs Node.js/npm and Python available on `PATH`; the Cypress
+suite uses its bundled headless Electron browser. Test screenshots and videos
+are archived as build artifacts.
+
+Create a Jenkins Pipeline or Multibranch Pipeline pointed at this GitHub
+repository and enable GitHub webhooks/branch scanning as appropriate. This
+pipeline is CI-only: no deployment target or deployment credentials are
+configured. Add a gated deployment stage only after the staging/production
+target and credential IDs are agreed.
