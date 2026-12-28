@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { X, Search, Check } from 'lucide-react'
 import { initials, PRESENCE } from '../util'
 import { useApp } from '../store'
@@ -71,24 +72,70 @@ export function Spinner({ label }) {
   return <div className="spinner-wrap"><span className="spinner" />{label && <span>{label}</span>}</div>
 }
 
-export function Menu({ trigger, children, align = 'right' }) {
+export function Menu({ trigger, children, align = 'right', portal = false }) {
   const [open, setOpen] = useState(false)
+  const [portalStyle, setPortalStyle] = useState(null)
   const ref = useRef(null)
+  const triggerRef = useRef(null)
+  const menuRef = useRef(null)
   useEffect(() => {
     if (!open) return
-    const h = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false)
+    const h = (e) => {
+      if (!ref.current?.contains(e.target) && !menuRef.current?.contains(e.target)) setOpen(false)
+    }
     document.addEventListener('mousedown', h)
     return () => document.removeEventListener('mousedown', h)
   }, [open])
+  useLayoutEffect(() => {
+    if (!open || !portal || !triggerRef.current || !menuRef.current) return
+    const anchor = triggerRef.current.getBoundingClientRect()
+    const menu = menuRef.current.getBoundingClientRect()
+    const gap = 6
+    const edge = 8
+    const below = window.innerHeight - anchor.bottom
+    const above = anchor.top
+    const top = below >= menu.height + gap || below >= above
+      ? anchor.bottom + gap
+      : anchor.top - menu.height - gap
+    const left = align.includes('left') ? anchor.left : anchor.right - menu.width
+    setPortalStyle({
+      position: 'fixed',
+      top: Math.max(edge, Math.min(top, window.innerHeight - menu.height - edge)),
+      left: Math.max(edge, Math.min(left, window.innerWidth - menu.width - edge)),
+      right: 'auto',
+      bottom: 'auto',
+      visibility: 'visible',
+    })
+  }, [open, portal, align])
+  useEffect(() => {
+    if (!open || !portal) return
+    const close = () => setOpen(false)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+    }
+  }, [open, portal])
+  const menu = open && (
+    <div ref={menuRef} className={`menu ${align}${portal ? ' portal' : ''}`}
+      style={portal ? (portalStyle || { position: 'fixed', top: 0, left: 0, right: 'auto', bottom: 'auto', visibility: 'hidden' }) : undefined}
+      onClick={() => setOpen(false)}>
+      {children}
+    </div>
+  )
   return (
     <div className="menu-wrap" ref={ref}>
-      <span onClick={() => setOpen((o) => !o)}>{trigger}</span>
-      {open && <div className={`menu ${align}`} onClick={() => setOpen(false)}>{children}</div>}
+      <span ref={triggerRef} onClick={() => {
+        setPortalStyle(null)
+        setOpen((o) => !o)
+      }}>{trigger}</span>
+      {portal && menu ? createPortal(menu, document.body) : menu}
     </div>
   )
 }
 
-export function PeoplePicker({ selected, onChange, exclude = [], placeholder = 'Type a name' }) {
+export function PeoplePicker({ selected, onChange, exclude = [], placeholder = 'Type a name', showSelectAll = false }) {
   const { people } = useApp()
   const [q, setQ] = useState('')
   const list = Object.values(people)
@@ -96,6 +143,11 @@ export function PeoplePicker({ selected, onChange, exclude = [], placeholder = '
     .filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase()) || (p.email || '').toLowerCase().includes(q.toLowerCase()))
     .slice(0, 50)
   const toggle = (id) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id])
+  const visibleIds = list.map((p) => p.id)
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.includes(id))
+  const toggleVisible = (checked) => onChange(checked
+    ? [...new Set([...selected, ...visibleIds])]
+    : selected.filter((id) => !visibleIds.includes(id)))
   return (
     <div className="picker">
       {selected.length > 0 && (
@@ -107,6 +159,13 @@ export function PeoplePicker({ selected, onChange, exclude = [], placeholder = '
         </div>
       )}
       <div className="search-input"><Search size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} autoFocus /></div>
+      {showSelectAll && (
+        <label className="picker-select-all">
+          <input type="checkbox" checked={allVisibleSelected} disabled={!visibleIds.length}
+            onChange={(e) => toggleVisible(e.target.checked)} />
+          <span>Select all</span>
+        </label>
+      )}
       <div className="picker-list">
         {list.map((p) => (
           <button key={p.id} type="button" className={`picker-row ${selected.includes(p.id) ? 'on' : ''}`} onClick={() => toggle(p.id)}>

@@ -29,7 +29,9 @@ class Config:
 
     # AI assistant (optional)
     ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-    AI_MODEL = os.getenv("AI_MODEL", "claude-sonnet-5-5")
+    AI_MODEL = os.getenv("AI_MODEL", "claude-sonnet-5-6")
+    if AI_MODEL == "claude-sonnet-5-5":
+        AI_MODEL = "claude-sonnet-5-6"
 
     # Email (optional, for invites)
     SMTP_HOST = os.getenv("SMTP_HOST", "")

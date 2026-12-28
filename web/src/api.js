@@ -45,6 +45,35 @@ export function fileUrl(id, inline = false) {
   return `${API_BASE}/api/files/${id}?t=${encodeURIComponent(getToken() || '')}${inline ? '&inline=1' : ''}`
 }
 
+export async function downloadFile(id, filename) {
+  const token = getToken()
+  let response
+  try {
+    response = await fetch(`${API_BASE}/api/files/${id}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+  } catch {
+    throw new ApiError('Can’t reach the server. Check your connection.', 0)
+  }
+  if (!response.ok) {
+    let data = null
+    try { data = await response.json() } catch { /* non-json response */ }
+    if (response.status === 401 && token) {
+      setToken(null)
+      window.dispatchEvent(new Event('ackord:logout'))
+    }
+    throw new ApiError((data && data.error) || 'Download failed. Please try again.', response.status)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export function uploadFile(file, target, onProgress) {
   return new Promise((resolve, reject) => {
     const fd = new FormData()

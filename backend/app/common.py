@@ -10,7 +10,7 @@ from flask import current_app, g, jsonify, request
 
 from .extensions import db, socketio
 from .models import (AuditLog, Attachment, Channel, ChannelMember, Conversation,
-                     ConversationMember, Message, Notification, Reaction, Team,
+                     ConversationMember, Message, MessageDelivery, Notification, Reaction, Team,
                      TeamMember, User, iso, now)
 
 AVATAR_COLORS = ["#4F46E5", "#0EA5E9", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6",
@@ -181,6 +181,10 @@ def message_dict(m, with_replies=False, me_id=None):
             if member.user_id != m.sender_id and member.last_read_at and member.last_read_at >= m.created_at:
                 read_by.append(user_brief(member.user_id))
         d["read_by"] = read_by
+        d["delivered_by"] = [
+            user_brief(receipt.user_id)
+            for receipt in MessageDelivery.query.filter_by(message_id=m.id).all()
+        ]
     if with_replies:
         q = Message.query.filter_by(parent_id=m.id).order_by(Message.created_at.asc())
         d["reply_count"] = q.count()

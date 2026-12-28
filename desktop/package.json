@@ -1,7 +1,7 @@
 {
   "name": "ackord-desktop",
   "productName": "Ackord",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Ackord by AcknowledgerFirst \u2014 desktop app",
   "author": "AcknowledgerFirst",
   "main": "main.js",
