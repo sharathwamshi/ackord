@@ -16,8 +16,9 @@ import { Activity } from './src/screens/Activity'
 import { CalendarList, NewMeeting } from './src/screens/Calendar'
 import { Calls } from './src/screens/Calls'
 import { CallHost, OpenCall } from './src/CallHost'
+import { Profile } from './src/screens/Profile'
 import { Channel, TeamsList } from './src/screens/Teams'
-import { Assistant, Files, MeetingDetail, More, Profile, openLink } from './src/screens/Other'
+import { Assistant, Files, MeetingDetail, More, openLink } from './src/screens/Other'
 
 const navRef = createNavigationContainerRef()
 const Tab = createBottomTabNavigator()

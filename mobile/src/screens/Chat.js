@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, Animated, DeviceEventEmitter, FlatList, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, DeviceEventEmitter, FlatList, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { get, patch, post } from '../api'
 import { useApp } from '../store'
@@ -137,6 +137,49 @@ export function startCall(navigation, body) {
   return post('/api/calls', body).then((m) => navigation.navigate('Meeting', { id: m.id, video: body.video })).catch((e) => Alert.alert('Call failed', e.message))
 }
 
+// The three-dot menu in a chat header, with the same options as the web app.
+function ChatMenu({ visible, conv, onClose, onChange, onLeft }) {
+  const [renaming, setRenaming] = useState(false)
+  const [name, setName] = useState('')
+  if (!conv) return null
+  const close = () => { setRenaming(false); onClose() }
+  const update = async (body, after) => {
+    close()
+    try { onChange(await patch(`/api/conversations/${conv.id}`, body)); if (after) after() } catch (e) { Alert.alert(e.message) }
+  }
+  const leave = () => {
+    close()
+    Alert.alert('Leave this chat?', undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Leave', style: 'destructive', onPress: async () => { try { await post(`/api/conversations/${conv.id}/leave`); onLeft() } catch (e) { Alert.alert(e.message) } } },
+    ])
+  }
+  const items = [
+    [conv.pinned ? 'Unpin chat' : 'Pin chat', () => update({ pinned: !conv.pinned })],
+    [conv.muted ? 'Unmute' : 'Mute', () => update({ muted: !conv.muted })],
+    ...(conv.kind === 'group' ? [['Rename group', () => { setName(conv.custom_title || ''); setRenaming(true) }]] : []),
+    ['Hide chat', () => update({ hidden: true }, onLeft)],
+    ...(conv.kind !== 'dm' ? [['Leave', leave, true]] : []),
+  ]
+  return (
+    <Modal transparent animationType="fade" visible={visible} onRequestClose={close}>
+      <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,.35)', justifyContent: renaming ? 'center' : 'flex-end' }} onPress={close}>
+        <Pressable onPress={() => {}} style={{ backgroundColor: '#fff', borderRadius: 16, paddingVertical: 8, paddingBottom: 28, marginHorizontal: renaming ? 20 : 0 }}>
+          {renaming ? (
+            <View style={{ padding: 16, gap: 12 }}>
+              <Text style={s.title}>Group name</Text>
+              <TextInput value={name} onChangeText={setName} autoFocus style={{ borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 10, color: C.text }} />
+              <Pressable onPress={() => update({ title: name })} style={{ alignSelf: 'flex-end', padding: 6 }}><Text style={{ color: C.brand, fontWeight: '700' }}>Save</Text></Pressable>
+            </View>
+          ) : items.map(([label, onPress, danger]) => (
+            <Pressable key={label} style={s.listRow} onPress={onPress}><Text style={[s.title, { fontWeight: '500' }, danger && { color: C.danger }]}>{label}</Text></Pressable>
+          ))}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  )
+}
+
 export function Conversation({ route, navigation }) {
   const { id } = route.params
   const { on, markRead, people, user, refreshAll } = useApp()
@@ -144,6 +187,7 @@ export function Conversation({ route, navigation }) {
   const [conv, setConv] = useState(null)
   const [typing, setTyping] = useState('')
   const [reads, setReads] = useState({})
+  const [menu, setMenu] = useState(false)
   const listRef = useRef(null)
 
   const reload = useCallback(() => {
@@ -179,10 +223,11 @@ export function Conversation({ route, navigation }) {
     navigation.setOptions({
       title: (conv && conv.title) || route.params.title || 'Chat',
       headerRight: () => (
-        <View style={[s.row, { gap: 18 }]}>
+        <View style={[s.row, { gap: 14, alignItems: 'center' }]}>
           <Pressable onPress={tapRefresh} hitSlop={10} style={{ width: 24, alignItems: 'center' }}>{spin ? <ActivityIndicator size="small" color={C.brand} /> : <Text style={{ fontSize: 20 }}>🔄</Text>}</Pressable>
           <Pressable onPress={() => startCall(navigation, { conversation_id: id, video: false })}><Text style={{ fontSize: 20 }}>📞</Text></Pressable>
           <Pressable onPress={() => startCall(navigation, { conversation_id: id, video: true })}><Text style={{ fontSize: 20 }}>📹</Text></Pressable>
+          <Pressable onPress={() => setMenu(true)} hitSlop={10} accessibilityLabel="More options" style={{ paddingHorizontal: 4 }}><Text style={{ fontSize: 22, fontWeight: '700', color: C.text2 }}>⋮</Text></Pressable>
         </View>
       ),
       headerTitle: () => (
@@ -213,6 +258,7 @@ export function Conversation({ route, navigation }) {
       )}
       {typing ? <Text style={[s.sub, { paddingHorizontal: 16, paddingBottom: 4, fontStyle: 'italic' }]}>{typing}</Text> : null}
       <Composer target={{ conversation_id: id }} members={conv ? conv.members.map((m) => m.id) : undefined} />
+      <ChatMenu visible={menu} conv={conv} onClose={() => setMenu(false)} onChange={setConv} onLeft={() => navigation.goBack()} />
     </Screen>
   )
 }
