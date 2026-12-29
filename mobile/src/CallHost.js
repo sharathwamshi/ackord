@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Animated, BackHandler, DeviceEventEmitter, PanResponder, PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { Alert, Animated, BackHandler, DeviceEventEmitter, FlatList, PanResponder, PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { AudioSession, isTrackReference, LiveKitRoom, registerGlobals, useLocalParticipant, useTracks, VideoTrack } from '@livekit/react-native'
 import { DisconnectReason, Track } from 'livekit-client'
 import { Ionicons } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { post } from './api'
+import * as Clipboard from 'expo-clipboard'
+import { get, post } from './api'
+import { useApp } from './store'
+import { Composer, MessageRow, Screen } from './messages'
 
 registerGlobals()
 
@@ -41,7 +44,39 @@ function Tile({ track, style, fit = 'cover' }) {
   )
 }
 
-function Stage({ small, onExpand, onEnd, panHandlers }) {
+// Chat shown over the call. The call keeps running underneath.
+function CallChat({ meeting, onClose }) {
+  const { on } = useApp()
+  const insets = useSafeAreaInsets()
+  const [msgs, setMsgs] = useState(null)
+  const target = meeting.conversation_id ? { conversation_id: meeting.conversation_id } : { channel_id: meeting.channel_id }
+  const path = meeting.conversation_id ? `/api/conversations/${meeting.conversation_id}/messages` : `/api/channels/${meeting.channel_id}/messages`
+  const load = useCallback(() => get(path).then((d) => setMsgs(d.messages || d)).catch((e) => { setMsgs((l) => l || []); Alert.alert(e.message) }), [path])
+  useEffect(() => { load() }, [load])
+  useEffect(() => on('message:new', load), [on, load])
+  useEffect(() => on('message:update', load), [on, load])
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true })
+    return () => sub.remove()
+  }, [onClose])
+  // White behind the status bar and the phone's buttons, with the chat kept between them.
+  return (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: '#fff', paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', padding: 14, backgroundColor: '#fff' }}>
+        <Text style={{ flex: 1, fontSize: 17, fontWeight: '700', color: '#111318' }}>Messages</Text>
+        <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close messages"><Ionicons name="close" size={24} color="#6B7280" /></Pressable>
+      </View>
+      <Screen>
+        {/* Newest at the bottom: the list is flipped, so the data is reversed. */}
+        <FlatList inverted data={[...(msgs || [])].filter((m) => m.kind !== 'call').reverse()} keyExtractor={(m) => String(m.id)} keyboardShouldPersistTaps="handled"
+          renderItem={({ item }) => <MessageRow m={item} navigation={{ navigate: () => {} }} bubble />} />
+        <Composer target={target} onSent={load} />
+      </Screen>
+    </View>
+  )
+}
+
+function Stage({ small, onExpand, onEnd, panHandlers, meeting, onChat, onMinimise }) {
   const tracks = useTracks([{ source: Track.Source.Camera, withPlaceholder: true }, { source: Track.Source.ScreenShare, withPlaceholder: false }])
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } = useLocalParticipant()
   // Screen share first, then other people, then yourself.
@@ -52,9 +87,18 @@ function Stage({ small, onExpand, onEnd, panHandlers }) {
   const cam = () => run(() => localParticipant.setCameraEnabled(!isCameraEnabled))
   const share = () => run(() => localParticipant.setScreenShareEnabled(!isScreenShareEnabled))
   const size = small ? 36 : 54
+  const copy = () => run(async () => { await Clipboard.setStringAsync(meeting.join_url); Alert.alert('Invite link copied', meeting.join_url) })
 
   return (
     <View style={{ flex: 1 }}>
+      {!small && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8 }}>
+          <Round size={38} label="Minimize call" icon="contract" onPress={onMinimise} />
+          <View style={{ flex: 1 }} />
+          <Round size={38} label="Copy invite link" icon="link" onPress={copy} />
+          {(meeting.conversation_id || meeting.channel_id) && <Round size={38} label="Chat" icon="chatbubble-ellipses" onPress={onChat} />}
+        </View>
+      )}
       <View style={{ flex: 1 }} {...(small ? panHandlers : {})}>
         {main ? <Tile track={main} style={{ flex: 1 }} /> : null}
       </View>
@@ -76,6 +120,8 @@ function Stage({ small, onExpand, onEnd, panHandlers }) {
 
 function Call({ id, video, onEnd, ...stage }) {
   const [join, setJoin] = useState(null)
+  const [chat, setChat] = useState(false)
+  const closeChat = useCallback(() => setChat(false), [])
   // These must stay the same function on every render, or LiveKit tries to connect again.
   const endRef = useRef(onEnd)
   endRef.current = onEnd
@@ -103,7 +149,8 @@ function Call({ id, video, onEnd, ...stage }) {
   return (
     <LiveKitRoom serverUrl={join.url} token={join.token} connect audio video={!!video} options={ROOM_OPTIONS}
       onConnected={connected} onDisconnected={disconnected} onError={failed}>
-      <Stage onEnd={onEnd} {...stage} />
+      <Stage onEnd={onEnd} meeting={join.meeting} onChat={() => setChat(true)} {...stage} />
+      {chat && !stage.small && <CallChat meeting={join.meeting} onClose={closeChat} />}
     </LiveKitRoom>
   )
 }
@@ -148,7 +195,7 @@ export function CallHost() {
     if (!call || small) return undefined
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { minimise(); return true })
     return () => sub.remove()
-  }, [call, small, width, height])
+  }, [call, small])
 
   if (!call) return null
   const end = () => { setCall(null); setSmall(false) }
@@ -156,12 +203,7 @@ export function CallHost() {
     <Animated.View style={small
       ? { position: 'absolute', left: 0, top: 0, width: BOX_W, height: BOX_H, borderRadius: 14, overflow: 'hidden', elevation: 12, backgroundColor: '#111318', transform: pos.getTranslateTransform() }
       : [StyleSheet.absoluteFill, { backgroundColor: '#111318', paddingTop: insets.top, paddingBottom: insets.bottom, transform: [{ translateX: 0 }, { translateY: 0 }] }]}>
-      {!small && (
-        <View style={{ paddingHorizontal: 16, paddingVertical: 8, alignItems: 'flex-start' }}>
-          <Round size={38} label="Minimize call" icon="contract" onPress={minimise} />
-        </View>
-      )}
-      <Call key={call.id} id={call.id} video={call.video} onEnd={end} small={small} onExpand={() => setSmall(false)} panHandlers={pan.panHandlers} />
+      <Call key={call.id} id={call.id} video={call.video} onEnd={end} small={small} onExpand={() => setSmall(false)} onMinimise={minimise} panHandlers={pan.panHandlers} />
     </Animated.View>
   )
 }
