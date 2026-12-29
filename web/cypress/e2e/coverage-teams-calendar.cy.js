@@ -147,14 +147,15 @@ describe('Coverage additions: Teams and Calendar', () => {
     cy.intercept('GET', '/api/channels/72', { statusCode: 200, body: channel })
     cy.intercept('GET', '/api/channels/72/messages', { statusCode: 200, body: { messages: [], has_more: false } })
     cy.intercept('PATCH', '/api/channels/72', { statusCode: 200, body: { ...channel, muted: true } }).as('channelUpdate')
+    cy.on('window:confirm', () => false)
     cy.visit('/app/teams/c/72')
     cy.get('.detail-head .menu-wrap').last().find('button').click()
     cy.get('.menu').contains('button', 'Mute channel').click()
     cy.wait('@channelUpdate').its('request.body').should('deep.equal', { muted: true })
     cy.get('.detail-head .menu-wrap').last().find('button').click()
-    cy.on('window:confirm', () => false)
     cy.get('.menu').contains('button', 'Archive channel').click()
     cy.get('@channelUpdate.all').should('have.length', 1)
+    cy.contains('h3', 'General').should('be.visible')
   })
 
   it('N31 limits the channel Files tab to channel-scoped records', () => {
@@ -172,9 +173,15 @@ describe('Coverage additions: Teams and Calendar', () => {
   })
 
   it('N32 requests distinct day, week and month ranges and navigates to Today', () => {
-    let requestCount = 0
+    const ranges = []
     cy.intercept('GET', '/api/meetings*', (req) => {
-      requestCount += 1
+      const url = new URL(req.url)
+      const from = url.searchParams.get('from')
+      const to = url.searchParams.get('to')
+      if (from && to) {
+        const days = Math.round((new Date(`${to}Z`) - new Date(`${from}Z`)) / 86400000)
+        ranges.push({ from, to, days })
+      }
       req.reply({ statusCode: 200, body: [] })
     }).as('calendar')
     cy.visit('/app/calendar')
@@ -184,12 +191,17 @@ describe('Coverage additions: Teams and Calendar', () => {
     cy.get('.calendar-view-switch').contains('button', 'Week').click()
     cy.wait('@calendar')
     cy.get('.calendar-view-switch').contains('button', 'Month').click()
-    cy.wait('@calendar').then(({ request }) => expect(request.url).to.include('from='))
+    cy.wait('@calendar')
     cy.get('button[aria-label="Next month"]').click()
     cy.wait('@calendar')
     cy.get('.page-head').contains('button', 'Today').click()
-    cy.get('@calendar.all').should('have.length.gte', 4)
-    cy.then(() => expect(requestCount).to.be.gte(4))
+    cy.wait('@calendar')
+    cy.then(() => {
+      const spans = ranges.map((r) => r.days)
+      expect(spans).to.include(1)
+      expect(spans).to.include(7)
+      expect(spans.some((d) => d >= 28 && d <= 31)).to.eq(true)
+    })
   })
 
   it('N33 validates required meeting title and submits attendee/email data', () => {
@@ -208,8 +220,10 @@ describe('Coverage additions: Teams and Calendar', () => {
     cy.wait('@schedule').its('request.body').should((body) => {
       expect(body.title).to.eq('Boundary meeting')
       expect(body.emails).to.deep.equal(['guest@outside.test'])
-      expect(new Date(body.end_at).getTime()).to.be.greaterThan(0)
+      expect(new Date(body.end_at).getTime()).to.be.lessThan(new Date(body.start_at).getTime())
     })
+    cy.contains('.toast.error', 'End time must be after start time.').should('be.visible')
+    cy.get('[role="dialog"]').should('be.visible')
   })
 
   it('N34 persists an invitee RSVP and exposes response state', () => {

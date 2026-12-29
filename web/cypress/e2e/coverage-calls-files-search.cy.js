@@ -158,18 +158,24 @@ describe('Coverage additions: Calls, Files and Search', () => {
 
   it('N43 exposes authorized file deletion, confirms it, and preserves direct preview/download links', () => {
     const file = { id: 431, filename: 'owned.txt', uploader: 'Admin', uploader_id: 1, size: 10, created_at: '2026-01-15T10:00:00Z', where: 'Chat' }
+    let deleted = false
     cy.intercept('GET', '/api/auth/me', { statusCode: 200, body: { user: { id: 1, name: 'Admin', role: 'admin' }, tenant: { name: 'Coverage Org' } } })
-    cy.intercept('GET', '/api/files', { statusCode: 200, body: [file] }).as('files')
-    cy.intercept('DELETE', '/api/files/431', { statusCode: 200, body: { ok: true } }).as('deleteFile')
+    cy.intercept('GET', '/api/files', (req) => req.reply({ statusCode: 200, body: deleted ? [] : [file] })).as('files')
+    cy.intercept('DELETE', '/api/files/431', (req) => {
+      deleted = true
+      req.reply({ statusCode: 200, body: { ok: true } })
+    }).as('deleteFile')
+    cy.on('window:confirm', () => true)
     cy.visit('/app/files')
     cy.wait('@files')
-    cy.on('window:confirm', () => true)
     cy.contains('tr', 'owned.txt').within(() => {
       cy.get('a[target="_blank"]').should('have.attr', 'href').and('include', 'inline=1')
       cy.get('a[title="Download"]').should('have.attr', 'href').and('include', '/api/files/431')
       cy.get('button[title="Delete"]').click()
     })
     cy.wait('@deleteFile').its('request.method').should('eq', 'DELETE')
+    cy.wait('@files')
+    cy.contains('td', 'owned.txt').should('not.exist')
   })
 
   it('N44 uploads multiple conversation files and sends their returned IDs with a message', () => {
@@ -199,7 +205,7 @@ describe('Coverage additions: Calls, Files and Search', () => {
     cy.get('.pending-files .chip').should('have.length', 2)
     cy.get('.pending-files').should('not.contain.text', 'Uploading')
     cy.get('textarea[placeholder="Type a message"]').type('Files attached{enter}')
-    cy.wait('@send').its('request.body.file_ids').should('have.length', 2)
+    cy.wait('@send').its('request.body.file_ids').should('deep.equal', [441, 442])
     cy.get('@upload.all').should('have.length', 2)
   })
 

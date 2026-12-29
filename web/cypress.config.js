@@ -1,5 +1,6 @@
 import { defineConfig } from 'cypress'
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { request } from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,13 +8,14 @@ import { findAvailablePort } from './scripts/e2e-ports.js'
 
 const webDir = path.dirname(fileURLToPath(import.meta.url))
 const e2eRunner = path.join(webDir, 'scripts', 'run-e2e.js')
+const multiReporter = path.join(webDir, 'cypress', 'support', 'reporters', 'multi.cjs')
 let servicesProcess
 
 function isReady(url) {
   return new Promise((resolve) => {
     const req = request(url, { timeout: 1000 }, (res) => {
       res.resume()
-      resolve(res.statusCode >= 200 && res.statusCode < 500)
+      resolve(res.statusCode >= 200 && res.statusCode < 400)
     })
     req.on('error', () => resolve(false))
     req.on('timeout', () => {
@@ -81,10 +83,35 @@ async function ensureE2EServices(config) {
 }
 
 function stopE2EServices() {
-  if (servicesProcess && servicesProcess.exitCode === null) servicesProcess.kill()
+  if (!servicesProcess || servicesProcess.exitCode !== null) return
+  if (process.platform === 'win32' && servicesProcess.pid) {
+    spawn('taskkill', ['/pid', String(servicesProcess.pid), '/T', '/F'], { stdio: 'ignore' })
+  } else {
+    servicesProcess.kill('SIGTERM')
+  }
 }
 
 export default defineConfig({
+  reporter: multiReporter,
+  reporterOptions: {
+    junit: {
+      mochaFile: 'cypress/reports/junit/results-[hash].xml',
+      toConsole: false,
+    },
+    mochawesome: {
+      reportDir: 'cypress/reports/html',
+      overwrite: false,
+      html: true,
+      json: true,
+      charts: true,
+      embeddedScreenshots: true,
+      inlineAssets: true,
+    },
+  },
+  env: {
+    ADMIN_EMAIL: process.env.CYPRESS_ADMIN_EMAIL || `cypress-admin-${randomBytes(4).toString('hex')}@example.test`,
+    ADMIN_PASSWORD: process.env.CYPRESS_ADMIN_PASSWORD || `E2E-${randomBytes(12).toString('base64url')}!1`,
+  },
   e2e: {
     baseUrl: 'http://127.0.0.1:5173',
     specPattern: 'cypress/e2e/**/*.cy.js',

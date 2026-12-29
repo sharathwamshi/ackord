@@ -50,6 +50,33 @@ describe('Authentication and access control', () => {
     loginPage.expectError('Email or password is incorrect.')
   })
 
+  it('keeps the login page usable on a mobile viewport', () => {
+    cy.viewport(375, 812)
+    cy.intercept('POST', '/api/auth/login', {
+      statusCode: 401,
+      body: { error: 'Email or password is incorrect.' },
+    }).as('login')
+
+    loginPage.visit()
+    cy.get('.auth-side').should('not.be.visible')
+    cy.get('.auth-card').should(($card) => {
+      const bounds = $card[0].getBoundingClientRect()
+      expect(bounds.left).to.be.at.least(0)
+      expect(bounds.right).to.be.at.most(Cypress.config('viewportWidth'))
+    })
+    cy.get('input[type="email"]').should('be.visible')
+    cy.get('input[type="password"]').should('be.visible')
+    cy.contains('a', 'Create your organisation').should('be.visible')
+
+    loginPage.fillEmail('mobile-user@ackord.test')
+    loginPage.fillPassword('Invalid-Password-2026!')
+    loginPage.submit()
+    cy.wait('@login')
+    loginPage.expectError('Email or password is incorrect.')
+    cy.document().its('documentElement.scrollWidth')
+      .should('be.at.most', Cypress.config('viewportWidth'))
+  })
+
   it('enforces signup email and password constraints in the browser', () => {
     signupPage.visit()
     cy.contains('label', 'Organisation name').find('input').type('Validation Org')

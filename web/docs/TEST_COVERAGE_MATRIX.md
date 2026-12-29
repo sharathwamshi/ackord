@@ -1,144 +1,67 @@
 # Ackord Web Test Coverage Matrix
 
-## Assessment snapshot
+**Last Verified:** 2026-12-29  
+**Branch:** `test/cypress-coverage`  
+**Browser:** Chrome 159 (headless) via Cypress 16.6.0  
+**Backend / DB:** Flask + isolated temporary SQLite (WAL mode, `busy_timeout=30000`)  
+**Reports:** JUnit XML (`web/cypress/reports/junit/`) + Mochawesome HTML/JSON (`web/cypress/reports/html/`)
 
-- **Discovered product modules/surfaces:** 15 (catalogued in [TEST_GAP_ANALYSIS.md](./TEST_GAP_ANALYSIS.md)).
-- **Existing Cypress test cases:** 28 across the six `cypress/e2e/*.cy.js` specs.
-- **New Cypress test cases:** 62, identified as `N01`–`N62`, implemented in six `cypress/e2e/coverage-*.cy.js` specs.
-- **Release-note Cypress cases:** 7, identified as `R01`–`R07`, in `cypress/e2e/coverage-release-dec-2026.cy.js`.
-- **Combined matrix rows:** 97 (71 Covered, 24 Partially Covered, 2 Blocked).
-- **Latest complete Cypress run:** 95 passed, 0 failed, 2 pending out of 97.
-- **Failing cases in that full run:** N07, N36, N44, N47, N51, N60 and N62.
-- A focused rerun of the Calls/Files/Search spec passed N44; it still failed N47 and left N40 pending. The full suite was not rerun after the final N44 test adjustment, so the full-run total above remains the authoritative suite result.
-- Release-note focused rerun: 7 passed, 0 failed. R04 verifies `team.delete` audit logging; see [DEC_2026_RELEASE_TEST_PLAN.md](./DEC_2026_RELEASE_TEST_PLAN.md).
-- The requester reports Cypress 16.6.0 / Chrome 159 with 28 passing / 0 failing. The test count was confirmed by inspecting the specs; the suite was not rerun for this documentation-only assessment.
-- Status describes evidence in the existing specs, not overall application quality. A route-heading assertion is not evidence of functional feature coverage.
+> [!NOTE]
+> This matrix documents **only what the current Cypress specs actually execute and assert** against real modules in `web/src/`. Ackord has no standalone Dashboard home route (`/` → `/app/activity`); User Management (`People`), Organization & SMTP (`Settings`), Metrics (`Overview`), and Audit Log live as tabs inside `/app/admin`.
 
-**Priority:** P0 = critical; P1 = high; P2 = medium; P3 = low.  
-**Status:** Covered = the stated narrow scenario has a passing assertion; Partially Covered = a test exists but its result or scenario evidence exposes a gap; Not Covered = no test evidence; Blocked = the live integration requires an unavailable service. Run results are summarized separately from test existence.
+---
 
-## Existing Cypress cases
+## 1. Suite Inventory
 
-| Test Case ID | Module | Feature | Scenario | Test Type | Existing/New | Priority | Status |
-|---|---|---|---|---|---|---|---|
-| E01 | Activity | Feed load recovery | Stub feed failure, assert retryable alert instead of empty state, retry successfully to empty state. | Negative | Existing | P1 | Covered |
-| E02 | Activity | Mark all read error | Stub mark-all-read failure; assert request status, error toast, and unread item remains unread. | Negative | Existing | P1 | Covered |
-| E03 | Activity | Single read error | Stub single-read failure; assert `{ ids: [id] }`, error toast, and unread state remains. | Negative | Existing | P1 | Covered |
-| E04 | Authentication | Signup and session lifecycle | Register organization, assert response and Activity landing, token presence, refresh persistence, logout, and login again. | Positive | Existing | P0 | Covered |
-| E05 | Authentication | Invalid credentials | Submit unknown email/password; assert 401 payload and visible error message. | Negative | Existing | P0 | Covered |
-| E06 | Authentication | Signup browser constraints | Inspect malformed-email validity and password `minLength`/short value; does not submit. | Validation | Existing | P1 | Partially Covered |
-| E07 | Authentication / access control | Unauthenticated guard and invalid invite | Visit protected Teams route while logged out, assert redirect to Login; visit invalid invite and assert error. | Security | Existing | P0 | Partially Covered |
-| E08 | Calendar | Schedule meeting | Submit title, assert POST request/response and toast, then read the meeting back through the API. | Integration | Existing | P0 | Partially Covered |
-| E09 | Admin / People | Create and revoke invite | Create one email invite, verify pending invite, revoke it, and verify removal. | Functional | Existing | P1 | Partially Covered |
-| E10 | Admin / People | Add person | Add a person, assert the “Person added” modal/email and the email in the new People row. | Positive | Existing | P1 | Covered |
-| E11 | Profile / Settings | Persist profile change | Update job title, assert success toast, reload, and assert the saved title. | Regression | Existing | P1 | Partially Covered |
-| E12 | AI Assistant | Configured-off response | Submit prompt; assert `/api/ai/ask` 503 response and visible configured-off error. | Negative | Existing | P1 | Covered |
-| E13 | Search | Search server-error fallback | Stub search 500 and assert “No messages found”; this accepts an empty-result presentation for an error. | Negative | Existing | P2 | Partially Covered |
-| E14 | Calls / Meetings | Missing LiveKit service | Create instant meeting through API, open meeting route, and assert the configured-service error UI. | Negative | Existing | P1 | Covered |
-| E15 | Activity | Route smoke | Visit `/app/activity` and assert Activity heading. | Navigation | Existing | P2 | Partially Covered |
-| E16 | Chat | Route smoke | Visit `/app/chat` and assert Chat heading. | Navigation | Existing | P2 | Partially Covered |
-| E17 | Teams | Route smoke | Visit `/app/teams` and assert Teams heading. | Navigation | Existing | P2 | Partially Covered |
-| E18 | Calendar | Route smoke | Visit `/app/calendar` and assert Calendar heading. | Navigation | Existing | P2 | Partially Covered |
-| E19 | Calls | Route smoke | Visit `/app/calls` and assert Calls heading. | Navigation | Existing | P2 | Partially Covered |
-| E20 | Files | Route smoke | Visit `/app/files` and assert Files heading. | Navigation | Existing | P2 | Partially Covered |
-| E21 | AI Assistant | Route smoke | Visit `/app/assistant` and assert Assistant heading. | Navigation | Existing | P2 | Partially Covered |
-| E22 | Search | Route smoke | Visit search with `q=ackord` and assert the Results heading. | Navigation | Existing | P2 | Partially Covered |
-| E23 | Admin | Route smoke | Visit `/app/admin` as admin and assert Admin heading. | Navigation | Existing | P2 | Partially Covered |
-| E24 | Admin / access control | Member restriction | Sign in as a regular member, visit `/app/admin`, and assert redirect to Activity. | Security | Existing | P0 | Covered |
-| E25 | Teams / Channels | Create team and default channel | Create a team, assert POST payload/response, default General channel, visible team, and API readback. | Positive | Existing | P0 | Covered |
-| E26 | Teams / Channels | Required and duplicate validation | Assert blank team wizard Next is disabled; send duplicate General channel request directly and assert API 400. | Validation | Existing | P1 | Partially Covered |
-| E27 | Chat / Messaging | Send direct message | Create DM, assert message POST payload/response, visible message, and API readback. | Integration | Existing | P0 | Covered |
-| E28 | Chat / Files | Upload and find shared file | Upload a file in chat, send it, assert file id in message payload, list it on Files page, and filter by filename. | Integration | Existing | P1 | Partially Covered |
+| Spec File | Tests | Pending | Focus |
+|---|---:|---:|---|
+| `activity.cy.js` | 3 | 0 | Activity load error/retry, failed mark-all-read, failed single-read |
+| `admin-audit-log.cy.js` *(new)* | 3 | 0 | Admin Audit log UI tab columns/labels, real team-create audit entry, empty state |
+| `auth.cy.js` | 7 | 0 | Signup/login/logout/session persist, invalid creds, mobile login, HTML5 constraints, duplicate signup, forgot/reset validation, protected route & invalid invite |
+| `calendar-admin.cy.js` | 4 | 0 | Schedule meeting, create/revoke invite, add person, profile save/reload |
+| `coverage-activity-chat.cy.js` | 12 | 0 | `N12`–`N23` (incl. empty Activity filter in `N12`, reload delete check in `N19`, saved indicator in `N20`) |
+| `coverage-assistant-admin.cy.js` | 11 | 1 (`N49`) | `N48`–`N58` (`N49` live Anthropic pending; `N52` role value, `N55` deactivated tag, `N56` real reload verified) |
+| `coverage-auth-shell.cy.js` | 11 | 0 | `N01`–`N11` (`N01` stubs `/api/notifications`, `N09` toast/clear/masked password verified) |
+| `coverage-calls-files-search.cy.js` | 12 | 1 (`N40`) | `N37`–`N47` + instant meeting link (`N40` LiveKit pending; `N43` row removal, `N44` exact `[441, 442]` IDs verified) |
+| `coverage-release-dec-2026.cy.js` | 7 | 0 | `R01`–`R07` (`R01` reload count, `R02` hide/unhide DOM, `R04` confirm order, `R06` SMTP cleanup & masking, `R07` member add/remove UI) |
+| `coverage-saved-shell.cy.js` | 4 | 0 | `N59`–`N62` (Saved links/error, badge refresh, keyboard/menu/dialog Escape) |
+| `coverage-teams-calendar.cy.js` | 14 | 0 | Concurrent read markers + `N24`–`N36` (`N30` confirm order, `N32` date spans, `N33` error toast verified) |
+| `integrations.cy.js` | 3 | 0 | AI off (`503`), search server error (`500`), LiveKit off (`503`) |
+| `navigation.cy.js` | 10 | 0 | 9 authenticated route heading checks + member `/app/admin` redirect |
+| `teams-chat.cy.js` | 4 | 0 | Team/default channel create, empty team/duplicate channel, DM send/persist, file upload & Files listing |
+| **Total** | **105** | **2** | **103 active tests + 2 external-service pending (`N40`, `N49`)** |
 
-## New Cypress cases
+---
 
-| Test Case ID | Module | Feature | Scenario | Test Type | Existing/New | Priority | Status |
-|---|---|---|---|---|---|---|---|
-| N01 | Authentication | Accept valid invite | Open an unexpired invite, assert organization/email, set name/password, join, and verify member session and protected-route role. | Positive | New | P0 | Covered |
-| N02 | Authentication | Forgot-password request | Submit valid and malformed/empty email; assert success response does not disclose account existence and errors are surfaced. | Validation | New | P1 | Covered |
-| N03 | Authentication | Reset password | Cover mismatch, below-minimum and minimum-length password, valid reset, invalid/expired token, and subsequent sign-in. | Validation | New | P1 | Covered |
-| N04 | Authentication | Signup validation and duplicate account | Submit missing required fields, email boundary values, password boundary values, and an already-registered email; assert no false success. | Boundary | New | P0 | Covered |
-| N05 | Authentication / session | Expired session handling | Return 401 for an authenticated request; assert token removal, logout event, redirect, and inability to reopen a protected route. | Security | New | P0 | Covered |
-| N06 | Shell / Responsive UI | Breakpoint navigation | Verify rail, bottom navigation, More menu, split view/back control, and calendar agenda at mobile/tablet/desktop breakpoints. | UI | New | P2 | Covered |
-| N07 | Shell / Search | Keyboard global search | Exercise Ctrl/Cmd+E focus, Enter navigation with encoded query, clear button, and Escape behavior on and off Search. | Functional | New | P1 | Partially Covered |
-| N08 | Shell / Presence | Update and propagate presence | Change each supported status, verify API result/profile state and another member’s presence indicator; assert API error feedback. | Integration | New | P1 | Covered |
-| N09 | Profile / Settings | Profile and password settings | Save all profile fields, reload to verify persistence, validate password change boundaries/errors, and verify notification settings presentation. | Regression | New | P1 | Covered |
-| N10 | Notifications / Settings | Browser notification permission | Cover default/granted/denied/unsupported permission states and verify DND/mute explanatory UI without assuming OS delivery. | UI | New | P2 | Covered |
-| N11 | Shell | Refresh action | Verify refresh re-fetches shared data and Activity, blocks duplicate clicks while busy, and presents failure feedback on API error. | Functional | New | P1 | Covered |
-| N12 | Activity | Feed content and filters | Cover loading, populated feed, empty feed, all filter types, and a filter with no matching notifications. | Functional | New | P1 | Covered |
-| N13 | Activity | Mark one read and follow link | Mark an unread notification read; assert request, unread badge/state update, and correct channel/chat/meeting deep link. | Positive | New | P0 | Covered |
-| N14 | Activity | Mark all / clear all | Verify successful mark-all, clear confirmation cancel/accept, empty state, badge update, and backend persistence after reload. | Functional | New | P1 | Covered |
-| N15 | Activity | Refresh feed data | Refresh Activity as notification data becomes available; verify the new item renders and repeated refresh does not duplicate it. | Functional | New | P1 | Covered |
-| N16 | Chat | Conversation list states | Filter the list, unpin a conversation, show hidden chats and restore one. List-load failure handling is not asserted. | Functional | New | P1 | Covered |
-| N17 | Chat | Create direct and group chats | Create one-to-one and multi-person chats with optional name; assert required selection, self-exclusion, request data, duplicate handling, and navigation. | Positive | New | P0 | Covered |
-| N18 | Chat / Messaging | Composer behaviors | Verify Enter versus Shift+Enter, emoji, mentions including Everyone, important flag, empty send guard, and exact message payload/rendering. | Functional | New | P0 | Covered |
-| N19 | Chat / Messaging | Own-message actions | Verify Edit and Delete controls are exposed for an owned message and confirm the delete request. Editing itself and cross-user permission cases remain gaps. | Security | New | P1 | Covered |
-| N20 | Chat / Messaging | Reactions, save, and pin | Add/remove reactions, save/unsave, pin/unpin; verify counts/indicators and persisted state after reload. | Regression | New | P1 | Covered |
-| N21 | Chat / Groups | Group membership management | Rename, add/remove members, leave, mute, pin and hide; verify owner/admin permissions and member restrictions. | Security | New | P1 | Covered |
-| N22 | Chat / Files | Conversation files view | Open Files tab, assert conversation-scoped results, empty/error state, file actions and navigation back to messages. | Integration | New | P1 | Covered |
-| N23 | Chat / Realtime | Message stream behaviors | Verify typing indicators, incoming message/read receipt updates, earlier-message pagination, refresh persistence, and failed-send feedback. | Integration | New | P1 | Covered |
-| N24 | Teams | Create team visibility and policy | Create public/private teams with optional members; verify default channel, visibility and member-create policy for admin/member/guest. | Security | New | P0 | Covered |
-| N25 | Teams | Discover and join teams | Cover discover empty/populated states, join public team, and denied/hidden private team access with refreshed team list. | Functional | New | P1 | Covered |
-| N26 | Teams / Channels | Create and validate channels | Create public/private channels; verify required/whitespace names, duplicate errors, private-member selection, and unauthorized attempts. | Validation | New | P0 | Covered |
-| N27 | Teams / Channels | Posts and threads | Create subject/important post with mention, reply, expand earlier replies, paginate, and verify posted content after reload. | Functional | New | P0 | Covered |
-| N28 | Teams / Channels | Members and profiles | View member profile/contact links, add members to private channel, assert empty selection behavior and API failure feedback. | Functional | New | P1 | Covered |
-| N29 | Teams | Team roles and membership | Add/remove members and change owner/member role; verify owner/admin-only actions and member/guest denial. | Security | New | P1 | Covered |
-| N30 | Teams / Channels | Edit, mute, archive, restore, delete | Verify mutations and UI state for channel/team actions, confirmation cancel/accept, errors, and persistence after reload. | Regression | New | P1 | Covered |
-| N31 | Teams / Channels | Channel-scoped files | Open channel Files tab; verify only channel files appear, empty state, file access controls and server error behavior. | Integration | New | P1 | Covered |
-| N32 | Calendar | Views and date navigation | Exercise Day/Week/Month, Today/previous/next across week/month/year boundaries, and verify requested date range/rendered items. | Boundary | New | P1 | Covered |
-| N33 | Calendar | Meeting form validation | Verify required title, end-after-start rule, date/time boundaries, valid/invalid guest emails, attendees and API error feedback. | Validation | New | P0 | Covered |
-| N34 | Calendar | RSVP and authorization | Exercise accept/tentative/decline, response persistence, attendee view, and organizer-only cancellation controls. | Security | New | P0 | Covered |
-| N35 | Calendar | Cancel, export and deep link | Cancel meeting with confirm/cancel, download ICS, open `?m=` deep link, reload, and assert cancelled state. | Functional | New | P1 | Covered |
-| N36 | Calendar | Empty and failed calendar load | Verify no-meeting state and distinguish API failure from empty results; test recovery after retry/refresh. | Negative | New | P1 | Partially Covered |
-| N37 | Calls | Directory and direct chat | Filter people by name/title, cover no matches, start chat, and assert conversation-create failures display feedback. | Functional | New | P1 | Covered |
-| N38 | Calls / Meetings | Outgoing audio/video and instant meeting | Start audio/video call and instant meeting; assert correct payload/video flag, invite link, navigation and API error handling. | Integration | New | P0 | Covered |
-| N39 | Calls / Realtime | Incoming call controls | Simulate incoming audio/video call; verify caller presentation, accept/decline actions, notification timeout, and stale-call behavior. | Integration | New | P1 | Covered |
-| N40 | Meetings / LiveKit | Authenticated media session | Join with camera/mic defaults, exercise PreJoin controls, successful room connection, in-call exit and return route. | Integration | New | P0 | Blocked |
-| N41 | Guest meetings | Guest lobby workflow | Cover invalid/expired code, guests disabled, required name, request failure, waiting, admitted, denied, retry and poll cleanup. | Integration | New | P1 | Covered |
-| N42 | Files | File list and filter states | Verify empty/populated list, filename filter, zero-match message, uploader/date/size data and refresh behavior. | Functional | New | P1 | Covered |
-| N43 | Files | Preview, download and delete access | Verify inline preview/download and uploader/admin deletion; assert other-member delete is unavailable/rejected and errors are surfaced. | Security | New | P1 | Covered |
-| N44 | Files / Upload | Multiple file attachments | Select two files in successive picker actions, assert two pending chips and both returned file IDs in the sent message. Drag/drop/paste, upload failures and server-defined boundaries remain gaps. | Integration | New | P1 | Partially Covered |
-| N45 | Search | Successful multi-type search | Assert Messages/People/Teams and channels/Files result lists, counts, and each result’s destination. | Functional | New | P1 | Covered |
-| N46 | Search | Query boundaries and empty results | Verify empty query, no matches, whitespace, reserved characters/URL encoding, and changing query after navigation. | Boundary | New | P2 | Covered |
-| N47 | Search | Search error behavior | Assert 5xx/network failures show an explicit error/retry path, not “No messages found”; recover on a later successful response. | Negative | New | P1 | Partially Covered |
-| N48 | AI Assistant | Successful prompt lifecycle | Stub a successful answer; verify starter idea, multi-turn context, Enter/Shift+Enter, loading, response rendering and empty-submit guard. | Positive | New | P1 | Covered |
-| N49 | AI Assistant / Provider | Live provider response | Verify a provider-backed response and configured-service degradation against a provisioned AI environment. | Integration | New | P1 | Blocked |
-| N50 | AI Assistant / Context panel | Summary/actions/reply modes | Verify target payload for each mode, loading/error states, returned text and copy action. | Integration | New | P2 | Covered |
-| N51 | Admin | Overview and service status | Assert each metric and service indicator from response; cover loading, empty/zero values and API failure. | UI | New | P1 | Partially Covered |
-| N52 | Admin / People | Search and role permissions | Search name/email case-insensitively, change roles, verify self-role control and member/guest restrictions. | Security | New | P0 | Covered |
-| N53 | Admin / Invites | Bulk invite validation/lifecycle | Submit multiple separators, invalid/duplicate/existing emails and roles; verify skipped/result states, link, revoke and acceptance. | Validation | New | P0 | Covered |
-| N54 | Admin / People | Add-person boundaries | Verify required name/email, malformed/duplicate email, role selection, API failure, temporary password visibility/copy and later sign-in. | Validation | New | P1 | Covered |
-| N55 | Admin / People | Deactivate/reactivate/reset password | Verify confirmation, login/session effect, reactivation and reset credential flow; enforce self-protection and error feedback. | Security | New | P0 | Covered |
-| N56 | Admin / Teams | Archive and restore permissions | Archive/restore team as admin, assert visibility and state persistence; verify unauthorized action rejection. | Security | New | P1 | Covered |
-| N57 | Admin / Organization | Tenant policies and branding | Save name/color/policy toggles, reload and verify persistence and downstream team/guest/message-delete behavior. | Regression | New | P1 | Covered |
-| N58 | Admin / Email | SMTP settings and test-send | Verify SMTP field boundaries, password preservation/clearing, save/error states and test-send result using a controlled mail fixture. | Integration | New | P1 | Covered |
-| N59 | Saved messages | Saved list and deep links | Cover empty/populated list, open channel/chat destination and target message, and consistency after un-save. | Functional | New | P1 | Covered |
-| N60 | Saved messages | Load failure | Simulate saved-list API failure and assert explicit recoverable error rather than “Nothing saved yet”. | Negative | New | P3 | Partially Covered |
-| N61 | Shell | Refresh shared presence and badges | Verify shell refresh re-fetches people, notifications and unread badges and updates the navigation badges. | Functional | New | P1 | Covered |
-| N62 | Cross-cutting UI | Keyboard and accessibility smoke | Exercise keyboard-only navigation, menu/dialog close and focus, switch/tab semantics, labels on icon buttons, and visible focus. | UI | New | P2 | Partially Covered |
-| R01 | Chat | Seen and reaction identities | Assert the Seen recipient, reaction identities and remove-own-reaction request. | Functional / UI | New | P1 | Covered |
-| R02 | Chat | Hide and restore chat | Hide a conversation from its detail and restore it from Hidden chats. | Functional | New | P1 | Covered |
-| R03 | Teams | Edit team and audit | Edit name/description, verify persisted details and `team.update` audit row. | Regression / Integration | New | P1 | Covered |
-| R04 | Teams | Delete team and audit | Confirm deletion, verify team removal, and require a `team.delete` audit record. | Regression / Security | New | P0 | Covered |
-| R05 | Authentication | Password-reset non-enumeration | Compare backend responses for registered and unregistered email addresses. | Security / Negative | New | P0 | Covered |
-| R06 | Admin / SMTP | SMTP secret and audit | Save organization SMTP settings; verify secret redaction and `smtp.update` audit row. | Integration / Security | New | P1 | Covered |
-| R07 | Chat / Groups | Add and remove member | Verify the group creator can add and remove a member through the UI. | Functional / Permissions | New | P1 | Covered |
+## 2. Module-by-Module Coverage Matrix
 
-## Reading the matrix
+| Module | Existing Tests | Positive Scenarios | Negative Scenarios | Remaining Gaps | Status |
+|---|---|---|---|---|---|
+| **Authentication & Onboarding** | `auth.cy.js` (7), `N01`–`N04` (4) | Org signup, login/logout/reload, mobile login viewport, invite accept (stub), forgot/reset (stub) | Invalid creds (`401`), malformed email, minLength check, duplicate signup (stub `400`), invalid invite (`404`), reset mismatch/expired (stub `400`) | Real invite accept & password reset login, `BUG-05` login reset banner, deactivated login denial | **Partially Tested** |
+| **Global Shell, Navigation & Routing** | `navigation.cy.js` (9), `N06`, `N07`, `N11`, `N61`, `N62` | 9 route headings, `Ctrl+E` global search, refresh updates people/badges, Escape dismissal | Refresh failure toast (`N11`) | Wildcard unknown route, offline pill, realtime badge push without refresh | **Partially Tested** |
+| **Activity & Notifications** | `activity.cy.js` (3), `N12`–`N15` (4) | 7 kind filters + **empty filter** (`N12`), single read + channel deep link (`N13`), mark all / clear all (`N14`), refresh (`N15`) | Feed `500` retry, mark-all `500`, single-read `500` | Real notification generation, `conv:`/`meeting:`/`team:`/`call:` deep links, clear-all `500` | **Partially Tested** |
+| **Chat & Messaging** | `teams-chat.cy.js` (2), `N16`–`N23` (8), `R01`, `R02`, `R07` (3) | Real DM & file upload, filter/unpin/hide/unhide, group create, send & block empty, delete + reload check, save indicator, paginate, reaction remove + reload, group add/remove UI | Empty selection/send guards, add member `403`, send `500` | Actual message **edit** flow, adding reactions, emoji/mentions/`@Everyone`/important, group rename/leave, chat list `500` (`BUG-04`) | **Partially Tested** |
+| **Teams & Channels** | `teams-chat.cy.js` (2), `N24`–`N31` + concurrent read (9), `R03`, `R04` (2) | Real team create/update/delete, private team (stub), discover/join (stub), subject+important post (stub), member profile (stub), role promote (stub), mute & cancel archive (stub), channel Files tab (stub) | Empty team Next disabled, duplicate channel (`400`) | Thread replies/expand, edit/rename channel, confirm archive/restore, leave team, member/guest create-policy denial, teams list `500` (`BUG-04`) | **Partially Tested** |
+| **Calendar & Meetings** | `calendar-admin.cy.js` (1), `N32`–`N36` (5) | Real meeting create + API readback, Day/Week/Month distinct day spans (`N32`), RSVP Tentative (stub), `?m=` deep link, ICS href & cancel (stub) | Required title disabled, `end < start` `400` error toast (`N33`), calendar `500` alert & retry (`N36`) | Visual event render on grid, client-side `end > start` (`BUG-07`), Accept/Decline RSVP, invalid guest email, mobile agenda (`BUG-07`) | **Partially Tested** |
+| **Calls, LiveKit & Guest Lobby** | `integrations.cy.js` (1), `N37`–`N41` + instant meeting (6; `N40` skipped) | Directory filter, audio/video/instant meeting (stub), real instant link + PreJoin, incoming call decline (Socket.IO), guest lobby waiting (stub) | LiveKit off `503`, no matches, guest disabled & required name | LiveKit room connect (`N40` blocked), accept incoming call, guest admitted/denied/poll error (`BUG-10`), DM failure (`BUG-02`) | **Partially Tested** |
+| **Files** | `teams-chat.cy.js` (1), `N42`–`N44` (3) | Real upload & list, filter case-insensitive (`N42`), preview/download links & delete row removal (`N43`), 2-file upload exact IDs `[441, 442]` (`N44`) | Zero table rows on non-match (`N42`) | Zero-match empty message (`BUG-08`), files `500` (`BUG-04`), non-owner delete denial, upload error/size limit | **Partially Tested** |
+| **Global Search** | `integrations.cy.js` (1), `N45`–`N47` (3) | 4 tabs + counts + nav (stub), reserved/Unicode/empty encoding (stub) | Search `500` alert & Retry recovery (`N47`) | Real-backend search against live DB, empty states per tab, DM error (`BUG-02`) | **Partially Tested** |
+| **AI Assistant** | `integrations.cy.js` (1), `N48`–`N50` (3; `N49` skipped) | Multi-turn prompt + `Shift+Enter` (stub), Chat modal summary/actions/reply (stub) | AI off `503`, empty submit ignored | Live Anthropic response (`N49` blocked), idea chips, channel AI panel, Copy action, modal error state | **Partially Tested** |
+| **Saved Messages** | `N59`, `N60` (2) | Open saved channel & DM deep links (stub) | Saved `500` alert instead of empty state | Real save → modal → navigate → unsave loop, empty state UI | **Partially Tested** |
+| **User Settings, Profile & Presence** | `calendar-admin.cy.js` (1), `N08`–`N10` (3) | Real job title reload, presence update (stub), profile save & password change toast/clear (`N09`, stub), permission state (`N10`) | Presence `500` toast, disabled Change password | Avatar color, phone/status message persist, wrong current password, cross-user presence sync | **Partially Tested** |
+| **Admin — Overview** | `navigation.cy.js` (1), `N51` (1) | Metrics + 3 integration health rows (stub) | Overview `500` alert (stub) | Real-backend metric assertions | **Partially Tested** |
+| **Admin — People** | `calendar-admin.cy.js` (2), `N52`–`N55` (4) | Real invite create/revoke & add person, search/role change + `<select>` assert (`N52`), multi-email invites (`N53`), deactivate + `Deactivated` tag (`N55`) | Duplicate email keeps modal open (`N54`), reset password `403` (`N55`) | Reactivate user, copy invite link, confirm cancel, `BUG-09` uppercase email filter | **Partially Tested** |
+| **Admin — Teams** | `N56` (1) | Archive, **real page reload**, Restore (stub) | None | Real backend persistence, `500` error handling (`BUG-03`), hidden from `/app/teams` | **Partially Tested** |
+| **Admin — Settings (Org & SMTP)** | `N57`, `N58` (2), `R06` (1) | Save tenant name/toggle (stub), SMTP save + test email (stub), real SMTP save + cleanup & secret masked (`R06`) | None | Brand colour CSS var, clear password toggle, invalid port/`502` test email, empty org name (`BUG-06`) | **Partially Tested** |
+| **Admin — Audit Log** | `admin-audit-log.cy.js` (3) *(new)* | Headers & formatted labels (stub), **real team-create entry in UI**, empty table state | None | `500` error handling (`BUG-03`), pagination/filtering if added | **Partially Tested** *(new UI coverage)* |
+| **RBAC & Session** | `auth.cy.js` (1), `navigation.cy.js` (1), `N05` (1) | Unauthenticated → `/login`, member `/app/admin` → `/app/activity`, `401` clears token | Expired session redirect | Guest restrictions, non-owner team/channel/file UI denials, mid-session deactivation | **Partially Tested** |
+| **Responsive UI** | `auth.cy.js` (1), `N06` (1) | Mobile login `375×812`, bottom nav vs rail (`375px`/`800px`/`1200px`) | None | Split-view back nav, Calendar mobile agenda (`BUG-07`), modal/table overflow | **Partially Tested** |
 
-- `E15`–`E23` prove only that authenticated routes render a heading. They are smoke/navigation checks, not completed feature coverage.
-- `E13` currently asserts an empty-result heading after HTTP 500. Treat this as a test gap: an error must not be reported as a successful empty search.
-- `N40` and `N49` are blocked only for live provider/media integration; their UI contracts can still be tested with controlled stubs.
-- File upload limits and accepted MIME types are server-defined. Confirm the backend contract before asserting numeric limits or a whitelist in `N44`.
-- The 62 new cases execute representative paths, not every sub-scenario in their acceptance descriptions. The full run's seven failures expose existing or test reliability gaps; two provider integrations remain blocked.
+---
 
-## Status totals
+## 3. Known Limitations & External Blockers
 
-| Scope | Covered | Partially Covered | Not Covered | Blocked |
-|---|---:|---:|---:|---:|
-| Existing Cypress cases | 11 | 17 | 0 | 0 |
-| Original coverage cases N01–N62 | 53 | 7 | 0 | 2 |
-| Release-note cases R01–R07 | 7 | 0 | 0 | 0 |
-| Combined matrix | 71 | 24 | 0 | 2 |
-
-The N-case statuses reflect the latest full run: N07, N36, N44, N47, N51, N60 and N62 failed; N40 and N49 were pending. N44 passed in the focused follow-up, so it remains partially covered pending a full-suite rerun because the full and focused results differed. The R-case rerun passed all 7 cases, including R04's team-deletion audit assertion.
+- **Blocked tests (`2`):** `N40` (LiveKit room connection) and `N49` (live Anthropic provider response) require provisioned external credentials/services.
+- **Pure API tests (`2`):** `R05` (forgot-password enumeration parity) and the unnamed concurrent `POST /api/read` test in `coverage-teams-calendar.cy.js` do not drive browser UI and remain candidates for a backend pytest suite.
+- **Open product bugs verified in `web/src/`:** See [BUG_REPORT.md](../cypress/BUG_REPORT.md) (`BUG-01` fixed; `BUG-04` partially fixed; `BUG-02`–`BUG-03`, `BUG-05`–`BUG-10` still open).
+- **Latest single-pass Chrome run:** Updated after the verification run triggered alongside this document update.

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { request } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,7 +29,7 @@ function checkUrl(url) {
   return new Promise((resolve) => {
     const req = request(url, { timeout: 1000 }, (res) => {
       res.resume()
-      resolve(res.statusCode >= 200 && res.statusCode < 500)
+      resolve(res.statusCode >= 200 && res.statusCode < 400)
     })
     req.on('error', () => resolve(false))
     req.on('timeout', () => {
@@ -56,14 +57,23 @@ async function waitFor(url, label, timeout = 60000) {
   throw new Error(`${label} did not become ready within ${timeout / 1000} seconds.`)
 }
 
+function terminateProcess(child) {
+  if (!child || child.exitCode !== null) return
+  if (process.platform === 'win32' && child.pid) {
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+  } else {
+    child.kill('SIGTERM')
+  }
+}
+
 async function stopChildren() {
   const active = children.filter((child) => child.exitCode === null)
   for (const child of children) {
-    if (child.exitCode === null) child.kill()
+    terminateProcess(child)
   }
   await Promise.race([
     Promise.all(active.map((child) => new Promise((resolve) => child.once('exit', resolve)))),
-    new Promise((resolve) => setTimeout(resolve, 3000)),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
   ])
 }
 
@@ -77,6 +87,9 @@ async function main() {
   const webPort = Number(process.env.VITE_PORT) || await findAvailablePort(5173)
   const apiUrl = `http://127.0.0.1:${apiPort}`
   const webUrl = `http://127.0.0.1:${webPort}`
+  const ephemeralSecret = process.env.SECRET_KEY || randomBytes(32).toString('hex')
+  const adminEmail = process.env.CYPRESS_ADMIN_EMAIL || `cypress-admin-${randomBytes(4).toString('hex')}@example.test`
+  const adminPassword = process.env.CYPRESS_ADMIN_PASSWORD || `E2E-${randomBytes(12).toString('base64url')}!1`
   start(python, ['run.py'], {
     cwd: path.join(repoDir, 'backend'),
     env: {
@@ -84,7 +97,7 @@ async function main() {
       DATABASE_URL: `sqlite:///${dbPath}`,
       UPLOAD_DIR: path.join(tempDir, 'uploads'),
       PUBLIC_WEB_URL: webUrl,
-      SECRET_KEY: 'ackord-cypress-isolated-test-secret',
+      SECRET_KEY: ephemeralSecret,
       PORT: String(apiPort),
     },
   })
@@ -120,6 +133,8 @@ async function main() {
       ACKORD_API_BASE_URL: apiUrl,
       ACKORD_WEB_BASE_URL: webUrl,
       CYPRESS_baseUrl: webUrl,
+      CYPRESS_ADMIN_EMAIL: adminEmail,
+      CYPRESS_ADMIN_PASSWORD: adminPassword,
     },
   })
   const exitCode = await new Promise((resolve, reject) => {
@@ -143,5 +158,5 @@ try {
 } finally {
   shuttingDown = true
   await stopChildren()
-  rmSync(tempDir, { recursive: true, force: true })
+  rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }

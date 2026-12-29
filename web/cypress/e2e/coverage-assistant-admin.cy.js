@@ -96,9 +96,16 @@ describe('Coverage additions: Assistant and Admin', () => {
   })
 
   it('N52 searches people case-insensitively and submits a role change while protecting self-role', () => {
+    let memberRole = 'member'
     cy.intercept('GET', '/api/auth/me', { statusCode: 200, body: { user: adminUser, tenant: { name: 'Coverage Org' } } })
-    cy.intercept('GET', '/api/admin/users', { statusCode: 200, body: { users: [adminUser, member], invites: [] } }).as('users')
-    cy.intercept('PATCH', '/api/admin/users/88004', { statusCode: 200, body: { ...member, role: 'guest' } }).as('changeRole')
+    cy.intercept('GET', '/api/admin/users', (req) => req.reply({
+      statusCode: 200,
+      body: { users: [adminUser, { ...member, role: memberRole }], invites: [] },
+    })).as('users')
+    cy.intercept('PATCH', '/api/admin/users/88004', (req) => {
+      memberRole = req.body.role
+      req.reply({ statusCode: 200, body: { ...member, role: memberRole } })
+    }).as('changeRole')
     cy.visit('/app/admin')
     cy.contains('.tabs button', 'People').click()
     cy.wait('@users')
@@ -109,6 +116,8 @@ describe('Coverage additions: Assistant and Admin', () => {
     cy.contains('tr', 'Admin Cypress').find('select').should('be.disabled')
     cy.contains('tr', 'Admin Coverage Member').find('select').select('guest')
     cy.wait('@changeRole').its('request.body').should('deep.equal', { role: 'guest' })
+    cy.wait('@users')
+    cy.contains('tr', 'Admin Coverage Member').find('select').should('have.value', 'guest')
   })
 
   it('N53 parses multiple invite separators, roles, skipped accounts and revocation', () => {
@@ -162,18 +171,28 @@ describe('Coverage additions: Assistant and Admin', () => {
   })
 
   it('N55 confirms deactivation and reset actions and reflects API errors', () => {
-    cy.intercept('GET', '/api/admin/users', { statusCode: 200, body: { users: [member], invites: [] } })
+    let isActive = true
+    cy.intercept('GET', '/api/admin/users', (req) => req.reply({
+      statusCode: 200,
+      body: { users: [{ ...member, is_active: isActive }], invites: [] },
+    })).as('users')
     cy.intercept('PATCH', '/api/admin/users/88004', (req) => {
-      req.reply(req.body.reset_password
-        ? { statusCode: 403, body: { error: 'Password reset is unavailable.' } }
-        : { statusCode: 200, body: { ...member, is_active: false } })
+      if (req.body.reset_password) {
+        req.reply({ statusCode: 403, body: { error: 'Password reset is unavailable.' } })
+      } else {
+        isActive = req.body.is_active
+        req.reply({ statusCode: 200, body: { ...member, is_active: isActive } })
+      }
     }).as('userAction')
+    cy.on('window:confirm', () => true)
     cy.visit('/app/admin')
     cy.contains('.tabs button', 'People').click()
+    cy.wait('@users')
     cy.contains('tr', 'Admin Coverage Member').find('button.icon-btn').click()
-    cy.on('window:confirm', () => true)
     cy.get('.menu').contains('button', 'Deactivate').click()
     cy.wait('@userAction').its('request.body').should('deep.equal', { is_active: false })
+    cy.wait('@users')
+    cy.contains('tr', 'Admin Coverage Member').find('.tag').should('contain.text', 'Deactivated')
     cy.contains('tr', 'Admin Coverage Member').find('button.icon-btn').click()
     cy.get('.menu').contains('button', 'Reset password').click()
     cy.wait('@userAction').its('request.body').should('deep.equal', { reset_password: true })
@@ -195,6 +214,9 @@ describe('Coverage additions: Assistant and Admin', () => {
     cy.wait('@teams')
     cy.contains('tr', 'Archived Team').contains('button', 'Archive').click()
     cy.wait('@archive').its('request.body').should('deep.equal', { archived: true })
+    cy.wait('@teams')
+    cy.reload()
+    cy.contains('.tabs button', 'Teams').click()
     cy.wait('@teams')
     cy.contains('tr', 'Archived Team').contains('button', 'Restore').click()
     cy.wait('@archive').its('request.body').should('deep.equal', { archived: false })

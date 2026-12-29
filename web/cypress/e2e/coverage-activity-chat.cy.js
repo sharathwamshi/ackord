@@ -14,14 +14,13 @@ describe('Coverage additions: Activity and Chat', () => {
       notification(3, 'reaction', 'Reaction alert', true),
       notification(4, 'meeting', 'Meeting alert'),
       notification(5, 'team', 'Team alert'),
-      notification(6, 'call', 'Call alert'),
     ]
     cy.intercept('GET', '/api/notifications', { statusCode: 200, body: rows }).as('feed')
     cy.visit('/app/activity')
     cy.wait('@feed')
-    cy.get('.activity-row').should('have.length', 6)
-    cy.get('.activity-row.unread').should('have.length', 5)
-    ;[['Unread', 5], ['Mentions', 1], ['Replies', 1], ['Reactions', 1], ['Meetings', 1], ['Teams', 1], ['Calls', 1]].forEach(([label, count]) => {
+    cy.get('.activity-row').should('have.length', 5)
+    cy.get('.activity-row.unread').should('have.length', 4)
+    ;[['Unread', 4], ['Mentions', 1], ['Replies', 1], ['Reactions', 1], ['Meetings', 1], ['Teams', 1]].forEach(([label, count]) => {
       cy.get('button[aria-label^="Filter activity"]').click()
       cy.get('.menu').contains('button', label).click()
       cy.get('.activity-row').should('have.length', count)
@@ -30,9 +29,11 @@ describe('Coverage additions: Activity and Chat', () => {
     cy.get('.menu').contains('button', 'Mentions').click()
     cy.contains('button[aria-label^="Filter activity"]', 'Mentions').should('be.visible')
     cy.get('.activity-row').should('contain.text', 'Mention alert')
+    // Empty filter result when no Calls notifications exist
     cy.get('button[aria-label^="Filter activity"]').click()
     cy.get('.menu').contains('button', 'Calls').click()
-    cy.get('.activity-row').should('contain.text', 'Call alert')
+    cy.get('.activity-row').should('not.exist')
+    cy.contains('h3', "You're all caught up").should('be.visible')
   })
 
   it('N13 marks a selected unread item read and follows its channel deep link', () => {
@@ -216,18 +217,27 @@ describe('Coverage additions: Activity and Chat', () => {
 
   it('N19 exposes own-message edit and delete controls and deletes the message', () => {
     const own = { id: 912, body: 'Original owned message', sender: { id: 1, name: 'Admin' }, created_at: '2026-01-15T10:00:00Z' }
+    let deleted = false
     cy.intercept('GET', '/api/auth/me', { statusCode: 200, body: { user: { id: 1, name: 'Admin', role: 'admin', status: 'available' }, tenant: { name: 'Test Org', allow_message_delete: true } } })
     cy.intercept('GET', '/api/conversations/92', { statusCode: 200, body: { id: 92, kind: 'dm', title: 'Member', members: [{ id: 1, name: 'Admin' }, person] } })
-    cy.intercept('GET', '/api/conversations/92/messages', { statusCode: 200, body: { messages: [own], has_more: false } })
-    cy.intercept('DELETE', '/api/messages/912', { statusCode: 200, body: { ok: true } }).as('delete')
-    cy.visit('/app/chat/92')
+    cy.intercept('GET', '/api/conversations/92/messages', (req) => req.reply({
+      statusCode: 200,
+      body: { messages: deleted ? [] : [own], has_more: false },
+    }))
+    cy.intercept('DELETE', '/api/messages/912', (req) => {
+      deleted = true
+      req.reply({ statusCode: 200, body: { ok: true } })
+    }).as('delete')
     cy.on('window:confirm', () => true)
+    cy.visit('/app/chat/92')
     cy.contains('.msg', 'Original owned message').within(() => {
       cy.get('button[title="More"]').click({ force: true })
       cy.get('.menu').contains('button', 'Edit').should('exist')
       cy.get('.menu').contains('button', 'Delete').click({ force: true })
     })
     cy.wait('@delete').its('request.url').should('contain', '/api/messages/912')
+    cy.reload()
+    cy.contains('.msg', 'Original owned message').should('not.exist')
   })
 
   it('N20 toggles message save and pin and confirms their API requests', () => {
@@ -240,10 +250,15 @@ describe('Coverage additions: Activity and Chat', () => {
     cy.contains('.msg', 'Save and pin target').within(() => {
       cy.get('button[title="More"]').click({ force: true })
       cy.get('.menu').contains('button', 'Save').click({ force: true })
-      cy.get('button[title="More"]').click({ force: true })
-      cy.get('.menu').contains('button', 'Pin').click({ force: true })
     })
     cy.wait('@save').its('request.method').should('eq', 'POST')
+    cy.contains('.toast', 'Saved.').should('be.visible')
+    cy.contains('.msg', 'Save and pin target').find('.saved-indicator').should('be.visible')
+    cy.contains('.msg', 'Save and pin target').within(() => {
+      cy.get('button[title="More"]').click({ force: true })
+      cy.get('.menu').contains('button', 'Unsave').should('exist')
+      cy.get('.menu').contains('button', 'Pin').click({ force: true })
+    })
     cy.wait('@pin').its('request.method').should('eq', 'POST')
   })
 

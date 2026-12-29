@@ -2,6 +2,7 @@ import os
 
 from flask import Flask, jsonify, send_from_directory
 from flask_cors import CORS
+from sqlalchemy import event
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import Config
@@ -20,6 +21,15 @@ def create_app(config_object=Config):
     origins = app.config["CORS_ORIGINS"]
     CORS(app, resources={r"/api/*": {"origins": origins.split(",") if origins != "*" else "*"}})
     db.init_app(app)
+    if app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite"):
+        with app.app_context():
+            @event.listens_for(db.engine, "connect")
+            def _set_sqlite_pragma(dbapi_connection, _connection_record):
+                cursor = dbapi_connection.cursor()
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA busy_timeout=30000")
+                cursor.execute("PRAGMA synchronous=NORMAL")
+                cursor.close()
     socketio.init_app(app, cors_allowed_origins="*" if origins == "*" else origins.split(","),
                       message_queue=app.config["REDIS_URL"] or None, async_mode="threading",
                       ping_interval=20, ping_timeout=30)

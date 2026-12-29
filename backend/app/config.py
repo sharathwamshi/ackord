@@ -6,13 +6,21 @@ load_dotenv()
 
 class Config:
     APP_NAME = os.getenv("APP_NAME", "Ackord")
-    SECRET_KEY = os.getenv("SECRET_KEY", "change-me-in-production")
+    _DEFAULT_SECRET = "change-me-in-production"
+    SECRET_KEY = os.getenv("SECRET_KEY", _DEFAULT_SECRET)
+    _ENV = (os.getenv("APP_ENV") or os.getenv("FLASK_ENV") or "").lower()
+    if _ENV == "production" and (not SECRET_KEY or SECRET_KEY == _DEFAULT_SECRET):
+        raise RuntimeError("SECRET_KEY must be set to a strong unique value in production.")
     JWT_HOURS = int(os.getenv("JWT_HOURS", "720"))  # 30 days
 
     # mysql+pymysql://user:pass@host:3306/ackord?charset=utf8mb4
     SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL", "sqlite:///ackord_dev.db")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True, "pool_recycle": 280}
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        "pool_pre_ping": True,
+        "pool_recycle": 280,
+        **({"connect_args": {"timeout": 30}} if SQLALCHEMY_DATABASE_URI.startswith("sqlite") else {}),
+    }
 
     REDIS_URL = os.getenv("REDIS_URL", "")  # enables multi-server realtime
 

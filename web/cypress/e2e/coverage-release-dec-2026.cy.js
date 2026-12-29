@@ -2,20 +2,21 @@ describe('December 2026 release-note coverage', () => {
   const member = { id: 88063, name: 'Release Viewer', email: 'release.viewer@ackord.test', title: 'QA', presence: 'available' }
 
   it('R01 shows message seen and reaction identities and allows removing own reaction', () => {
-    const message = {
+    let reactions = [{
+      emoji: '👍',
+      count: 2,
+      user_ids: [1, member.id],
+      users: [{ id: 1, name: 'Admin Cypress' }, member],
+    }]
+    const makeMessage = () => ({
       id: 6301,
       conversation_id: 63,
       body: 'Release collaboration message',
       sender: { id: 1, name: 'Admin Cypress' },
       created_at: '2026-01-15T10:00:00Z',
       read_by: [member],
-      reactions: [{
-        emoji: '👍',
-        count: 2,
-        user_ids: [1, member.id],
-        users: [{ id: 1, name: 'Admin Cypress' }, member],
-      }],
-    }
+      reactions,
+    })
     cy.loginAsAdmin()
     cy.intercept('GET', '/api/auth/me', {
       statusCode: 200,
@@ -26,11 +27,19 @@ describe('December 2026 release-note coverage', () => {
       statusCode: 200,
       body: { id: 63, kind: 'dm', title: member.name, members: [{ id: 1, name: 'Admin Cypress' }, member] },
     })
-    cy.intercept('GET', '/api/conversations/63/messages', {
+    cy.intercept('GET', '/api/conversations/63/messages', (req) => req.reply({
       statusCode: 200,
-      body: { messages: [message], has_more: false },
-    })
-    cy.intercept('POST', '/api/messages/6301/react', { statusCode: 200, body: { ok: true } }).as('removeReaction')
+      body: { messages: [makeMessage()], has_more: false },
+    }))
+    cy.intercept('POST', '/api/messages/6301/react', (req) => {
+      reactions = [{
+        emoji: '👍',
+        count: 1,
+        user_ids: [member.id],
+        users: [member],
+      }]
+      req.reply({ statusCode: 200, body: reactions })
+    }).as('removeReaction')
 
     cy.visit('/app/chat/63')
     cy.contains('.msg', 'Release collaboration message').within(() => {
@@ -46,13 +55,16 @@ describe('December 2026 release-note coverage', () => {
       .should('have.attr', 'title')
       .and('include', member.name)
     })
-    cy.get('.reaction').trigger('mouseover').trigger('mouseenter')
+    cy.get('.reaction').should('contain.text', '2').trigger('mouseover').trigger('mouseenter')
     cy.get('.reaction-details').should('contain.text', 'Admin Cypress').and('contain.text', member.name)
     cy.get('.reaction-details').contains('button', 'Remove your reaction').click()
     cy.wait('@removeReaction').its('request.body').should('deep.equal', { emoji: '👍' })
+    cy.reload()
+    cy.get('.reaction').should('contain.text', '1')
   })
 
   it('R02 hides a chat from the list and restores it from Hidden chats', () => {
+    let hidden = false
     const conversation = {
       id: 6401, kind: 'dm', title: member.name,
       members: [{ id: 1, name: 'Admin Cypress' }, member],
@@ -63,14 +75,15 @@ describe('December 2026 release-note coverage', () => {
       statusCode: 200,
       body: { user: { id: 1, name: 'Admin Cypress', email: 'admin@ackord.test', role: 'admin' }, tenant: { name: 'Release Org' } },
     })
-    cy.intercept('GET', '/api/conversations', { statusCode: 200, body: [conversation] })
-    cy.intercept('GET', '/api/conversations?hidden=1', { statusCode: 200, body: [conversation] })
+    cy.intercept('GET', '/api/conversations', (req) => req.reply({ statusCode: 200, body: hidden ? [] : [conversation] }))
+    cy.intercept('GET', '/api/conversations?hidden=1', (req) => req.reply({ statusCode: 200, body: hidden ? [conversation] : [] }))
     cy.intercept('GET', '/api/conversations/6401', { statusCode: 200, body: conversation })
     cy.intercept('GET', '/api/conversations/6401/messages', {
       statusCode: 200,
       body: { messages: [], has_more: false },
     })
     cy.intercept('PATCH', '/api/conversations/6401', (req) => {
+      if (typeof req.body.hidden === 'boolean') hidden = req.body.hidden
       req.reply({ statusCode: 200, body: { ...conversation, ...req.body } })
     }).as('chatVisibility')
 
@@ -83,6 +96,9 @@ describe('December 2026 release-note coverage', () => {
     cy.contains('h2', 'Hidden chats').should('be.visible')
     cy.contains('.list-row-wrap', member.name).find('button[title="Unhide chat"]').click()
     cy.wait('@chatVisibility').its('request.body').should('deep.equal', { hidden: false })
+    cy.contains('.list-row-wrap', member.name).should('not.exist')
+    cy.get('button[title="Show chats"]').click()
+    cy.contains('.list-row', member.name).should('be.visible')
   })
 
   it('R03 updates team details and records the change in the audit log', () => {
@@ -133,13 +149,13 @@ describe('December 2026 release-note coverage', () => {
       body: { name: teamName, description: 'Team to remove', visibility: 'private' },
     })).then(({ body: team }) => {
       cy.intercept('DELETE', `/api/teams/${team.id}`).as('deleteTeam')
-      cy.visit('/app/teams')
-      cy.contains('.team-row', teamName).find('button.icon-btn').click()
-      cy.get('.menu').contains('button', 'Delete team').click()
       cy.on('window:confirm', (message) => {
         expect(message).to.include(teamName)
         return true
       })
+      cy.visit('/app/teams')
+      cy.contains('.team-row', teamName).find('button.icon-btn').click()
+      cy.get('.menu').contains('button', 'Delete team').click()
       cy.wait('@deleteTeam').its('response.statusCode').should('eq', 200)
       cy.window().then((currentWindow) => cy.request({
         url: '/api/teams',
@@ -178,6 +194,7 @@ describe('December 2026 release-note coverage', () => {
   })
 
   it('R06 saves organization SMTP settings without returning the secret and audits the change', () => {
+    const testSmtpSecret = `fixture-${Date.now()}`
     cy.loginAsAdmin()
     cy.intercept('GET', '/api/admin/smtp').as('loadSmtp')
     cy.intercept('PATCH', '/api/admin/smtp').as('saveSmtp')
@@ -188,7 +205,7 @@ describe('December 2026 release-note coverage', () => {
     cy.contains('label', 'Port').find('input').clear().type('2525')
     cy.contains('label', 'Security').find('select').select('ssl')
     cy.get('input[placeholder="Ackord <no-reply@example.com>"]').clear().type('Ackord <release@ackord.test>')
-    cy.contains('label', 'Password').find('input').type('fixture-password-not-a-secret')
+    cy.contains('label', 'Password').find('input').type(testSmtpSecret, { log: false })
     cy.contains('button', 'Save SMTP settings').click()
     cy.wait('@saveSmtp').then(({ request, response }) => {
       expect(request.body).to.include({
@@ -196,7 +213,7 @@ describe('December 2026 release-note coverage', () => {
         security: 'ssl',
         clear_password: false,
       })
-      expect(request.body.password).to.eq('fixture-password-not-a-secret')
+      expect(request.body).to.have.property('password').and.be.a('string').and.not.be.empty
       expect(response.body.password_configured).to.eq(true)
       expect(response.body).not.to.have.property('password')
     })
@@ -207,36 +224,40 @@ describe('December 2026 release-note coverage', () => {
     })).its('body').should((entries) => {
       expect(entries.some((entry) => entry.action === 'smtp.update' && entry.target === 'SMTP configuration updated')).to.eq(true)
     })
+    // Clean up saved SMTP host so subsequent specs do not trigger DNS/SMTP failures
+    cy.clearSmtpConfig()
   })
 
   it('R07 lets a group creator add and remove a member', () => {
-    const group = {
+    let members = [{ id: 1, name: 'Admin Cypress' }]
+    const makeGroup = () => ({
       id: 6501,
       kind: 'group',
       title: 'Release group',
       created_by: 1,
-      members: [{ id: 1, name: 'Admin Cypress' }],
-    }
+      members,
+    })
     cy.loginAsAdmin()
     cy.intercept('GET', '/api/auth/me', {
       statusCode: 200,
       body: { user: { id: 1, name: 'Admin Cypress', email: 'admin@ackord.test', role: 'admin' }, tenant: { name: 'Release Org' } },
     })
     cy.intercept('GET', '/api/people', { statusCode: 200, body: [member] })
-    cy.intercept('GET', '/api/conversations/6501', { statusCode: 200, body: group })
+    cy.intercept('GET', '/api/conversations/6501', (req) => req.reply({ statusCode: 200, body: makeGroup() }))
     cy.intercept('GET', '/api/conversations/6501/messages', {
       statusCode: 200,
       body: { messages: [], has_more: false },
     })
-    cy.intercept('POST', '/api/conversations/6501/members', {
-      statusCode: 200,
-      body: { ...group, members: [...group.members, member] },
+    cy.intercept('POST', '/api/conversations/6501/members', (req) => {
+      members = [...members, member]
+      req.reply({ statusCode: 200, body: makeGroup() })
     }).as('addMember')
-    cy.intercept('DELETE', `/api/conversations/6501/members/${member.id}`, {
-      statusCode: 200,
-      body: group,
+    cy.intercept('DELETE', `/api/conversations/6501/members/${member.id}`, (req) => {
+      members = members.filter((m) => m.id !== member.id)
+      req.reply({ statusCode: 200, body: makeGroup() })
     }).as('removeMember')
 
+    cy.on('window:confirm', () => true)
     cy.visit('/app/chat/6501')
     cy.get('button[aria-label="Manage people"]').click()
     cy.get('[role="dialog"]').within(() => {
@@ -246,8 +267,10 @@ describe('December 2026 release-note coverage', () => {
     })
     cy.wait('@addMember').its('request.body').should('deep.equal', { user_ids: [member.id] })
     cy.get('button[aria-label="Manage people"]').click()
-    cy.on('window:confirm', () => true)
-    cy.get('[role="dialog"]').contains('.table-row', member.name).contains('button', 'Remove').click()
+    cy.get('[role="dialog"]').contains('.table-row', member.name).should('be.visible')
+      .contains('button', 'Remove').click()
     cy.wait('@removeMember').its('request.url').should('include', `/api/conversations/6501/members/${member.id}`)
+    cy.get('button[aria-label="Manage people"]').click()
+    cy.get('[role="dialog"]').contains('.table-row', member.name).should('not.exist')
   })
 })

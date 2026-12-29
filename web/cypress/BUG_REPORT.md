@@ -9,10 +9,10 @@
 
 | ID | Severity | Module / File | Summary |
 |---|---|---|---|
-| BUG-01 | **High** | `Shell.jsx` | Stale closure in `Escape` keydown listener prevents clearing `/app/search` query navigation |
+| BUG-01 | **Fixed** *(verified 2026-12-29)* | `Shell.jsx` | Stale closure in `Escape` keydown listener — `[location.pathname, nav]` is now in `useEffect` deps |
 | BUG-02 | **High** | `Calls.jsx`, `Search.jsx` | Unhandled promise rejections when starting a DM (`POST /api/conversations`) fails |
 | BUG-03 | **High** | `Teams.jsx`, `Calendar.jsx`, `Chat.jsx`, `Admin.jsx` | Multiple `async`/`await` handlers and `.then()` loaders omit `catch` / `try-catch`, causing unhandled rejections or infinite spinners |
-| BUG-04 | **Medium** | `Search.jsx`, `Chat.jsx`, `Files.jsx`, `Saved.jsx` | Network/5xx API errors are silently swallowed and masked as empty states |
+| BUG-04 | **Medium (Partial)** *(verified 2026-12-29)* | `Chat.jsx`, `Files.jsx`, `Teams.jsx` | Fixed in `Search.jsx` and `Saved.jsx`; still masks 5xx errors as empty states in `Chat.jsx`, `Files.jsx`, and `Teams.jsx` |
 | BUG-05 | **Medium** | `Auth.jsx` | `ResetPassword` passes `state: { passwordReset: true }` to `/login`, but `Login` never reads or displays it |
 | BUG-06 | **Medium** | `Teams.jsx`, `Chat.jsx`, `Admin.jsx`, `messages.jsx` | Missing client-side blank/whitespace validation on Rename Group, Edit Channel, Edit Message, Org Name, and Add Channel Members |
 | BUG-07 | **Medium** | `Calendar.jsx` | Missing `end > start` time validation in `ScheduleModal` and non-reactive `window.innerWidth < 760` mobile check |

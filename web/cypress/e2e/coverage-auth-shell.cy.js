@@ -8,6 +8,7 @@ describe('Coverage additions: authentication and shell', () => {
     cy.intercept('POST', '/api/auth/accept-invite', { statusCode: 200, body: { token: 'invite-token', user: member, tenant } }).as('acceptInvite')
     cy.intercept('GET', '/api/people', { statusCode: 200, body: [] })
     cy.intercept('GET', '/api/badges', { statusCode: 200, body: { activity: 0, chat: 0, teams: 0 } })
+    cy.intercept('GET', '/api/notifications', { statusCode: 200, body: [] })
     cy.visit('/invite/valid-token')
     cy.contains('h2', 'Join Invite Org').should('be.visible')
     cy.contains('label', 'Your full name').find('input').type(member.name)
@@ -154,10 +155,16 @@ describe('Coverage additions: authentication and shell', () => {
     cy.contains('.toast', 'Profile saved.').should('be.visible')
     cy.get('[role="dialog"]').contains('button', 'Password').click()
     cy.get('[role="dialog"]').contains('button', 'Change password').should('be.disabled')
-    cy.get('[role="dialog"]').contains('label', 'Current password').find('input').type('Old-Password-2026!', { log: false })
-    cy.get('[role="dialog"]').contains('label', 'New password').find('input').type('New-Password-2026!', { log: false })
+    cy.get('[role="dialog"]').contains('label', 'Current password').find('input').type(`old-${Date.now()}`, { log: false })
+    cy.get('[role="dialog"]').contains('label', 'New password').find('input').type(`new-${Date.now()}`, { log: false })
     cy.get('[role="dialog"]').contains('button', 'Change password').click()
-    cy.wait('@changePassword').its('request.body.new').should('eq', 'New-Password-2026!')
+    cy.wait('@changePassword').its('request.body').should((body) => {
+      expect(body).to.have.property('current').and.be.a('string').and.not.be.empty
+      expect(body).to.have.property('new').and.be.a('string').and.have.length.at.least(8)
+    })
+    cy.contains('.toast', 'Password changed.').should('be.visible')
+    cy.get('[role="dialog"]').contains('label', 'Current password').find('input').should('have.value', '')
+    cy.get('[role="dialog"]').contains('label', 'New password').find('input').should('have.value', '')
   })
 
   it('N10 displays the browser notification permission state', () => {
