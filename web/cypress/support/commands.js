@@ -67,9 +67,9 @@ Cypress.Commands.add('loginAs', (email, password) => {
   cy.get('.shell').should('be.visible')
 })
 
-Cypress.Commands.add('createTestMember', (suffix = Date.now()) => {
+Cypress.Commands.add('createTestMember', (suffix = Date.now(), name = 'E2E Member') => {
   const member = {
-    name: 'E2E Member',
+    name,
     email: `member-${suffix}@ackord.test`,
     role: 'member',
     title: 'Test member',
@@ -79,6 +79,7 @@ Cypress.Commands.add('createTestMember', (suffix = Date.now()) => {
     url: '/api/admin/users',
     headers: { Authorization: `Bearer ${window.localStorage.getItem('ackord.token')}` },
     body: member,
+    log: false,
   })).its('body')
 })
 
