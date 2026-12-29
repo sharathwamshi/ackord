@@ -148,7 +148,7 @@ export function TeamsList({ navigation }) {
     ['Add channel', () => setChannelFor(menuFor)],
     ['Manage team', () => setManageId(menuFor.id)],
     ['Leave team', () => leave(menuFor), true],
-    ...(menuFor.my_role === 'owner' || user.role === 'admin' ? [['Delete team', () => remove(menuFor), true]] : []),
+    ['Delete team', () => remove(menuFor), true], // the server allows only owners and admins
   ] : []
   if (teams === null) return <Loading />
   if (!teams.length) return <Empty title="No teams yet" text="Ask your admin to add you to a team, or join one from the web app." />
