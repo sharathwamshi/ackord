@@ -96,15 +96,20 @@ The app signs in to `https://ackord.acknowledgerfirst.com` by default (`mobile/a
 2. `cd backend`, `pip install -r requirements.txt`, `copy .env.example .env`, set `DATABASE_URL=mysql+pymysql://root:@localhost:3306/ackord?charset=utf8mb4` and `PUBLIC_WEB_URL=http://localhost:5000`.
 3. `python run.py` → open http://localhost:5000. For the frontend dev server, run `npm run dev` in `web` and open http://localhost:5173; the API remains on port 5000. Port 8080 is Jenkins's usual default, not the app's default. To serve the built app on that port from PowerShell, set `$env:PORT='8080'` before running `python run.py`.
 
-## 5. Jenkins CI
+## 5. GitHub Actions CI
+
+`.github/workflows/ci.yml` runs on pushes to any branch and on pull requests.
+It installs the backend and web dependencies, builds the web app, and runs the
+full Cypress E2E suite in headless Chrome. Cypress reports, screenshots, and
+videos are uploaded as workflow artifacts.
+
+## 6. Jenkins CI
 
 The root `Jenkinsfile` checks Node.js, npm, Python, and pip on `PATH`, installs
 the backend Python requirements and web npm dependencies, builds the web app,
-then runs the isolated Cypress E2E suite with Cypress's bundled headless
-Electron browser. The Jenkins agent needs Node.js/npm, Python/pip, and Cypress
-Electron's Linux system dependencies available. Screenshots and videos are
-archived in `post { always { ... } }`; a missing video output path or empty
-artifact set fails the build.
+then runs the isolated Cypress E2E suite with the selected headless browser.
+The Jenkins agent needs Node.js/npm, Python/pip, and the selected browser's
+system dependencies. Screenshots and videos are archived in `post { always { ... } }`.
 
 Create a Jenkins Multibranch Pipeline pointed at this GitHub repository and
 configure branch discovery to include `test/cypress-coverage`. Enable the
