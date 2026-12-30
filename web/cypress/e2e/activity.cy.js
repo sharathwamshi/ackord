@@ -4,22 +4,36 @@ describe('Activity feed error handling', () => {
   })
 
   it('shows a retryable error instead of the empty state when the feed fails', () => {
+    cy.visit('/app/teams')
+    cy.get('.shell').should('be.visible')
+
     let failFeed = true
+    let feedRequests = 0
     cy.intercept('GET', '/api/notifications', (request) => {
+      feedRequests += 1
       if (failFeed) {
-        request.reply({ statusCode: 500, body: { error: 'Activity feed is unavailable.' } })
+        request.alias = feedRequests === 1 ? 'activityFeedInitial' : 'activityFeedStale'
+        request.reply({
+          statusCode: 500,
+          body: { error: 'Activity feed is unavailable.' },
+          delay: feedRequests > 1 ? 1000 : 0,
+        })
       } else {
+        request.alias = 'activityFeedRetry'
         request.reply({ statusCode: 200, body: [] })
       }
     }).as('activityFeed')
 
-    cy.reload()
-    cy.wait('@activityFeed').its('response.statusCode').should('eq', 500)
+    cy.visit('/app/activity')
+    cy.wait('@activityFeedInitial').its('response.statusCode').should('eq', 500)
     cy.get('[role="alert"]').should('contain.text', 'Activity feed is unavailable.')
     cy.contains('h3', "You're all caught up").should('not.exist')
+    cy.get('@activityFeed.all').should('have.length', 2)
 
     cy.then(() => { failFeed = false })
     cy.contains('button', 'Try again').click()
+    cy.wait('@activityFeedRetry').its('response.statusCode').should('eq', 200)
+    cy.wait('@activityFeedStale').its('response.statusCode').should('eq', 500)
     cy.contains('h3', "You're all caught up").should('be.visible')
     cy.get('[role="alert"]').should('not.exist')
   })

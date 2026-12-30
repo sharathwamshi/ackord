@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AtSign, Reply, Heart, Users, CalendarDays, Bell, Phone, CheckCheck, RefreshCw, Trash2, Filter, ChevronDown, Check } from 'lucide-react'
 import { del, get, post } from '../api'
@@ -31,13 +31,18 @@ export default function Activity() {
   const [error, setError] = useState('')
   const [markingAll, setMarkingAll] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const loadRequest = useRef(0)
   const load = useCallback(async () => {
+    const requestId = ++loadRequest.current
     setError('')
     setList(null)
     try {
-      setList(await get('/api/notifications'))
+      const items = await get('/api/notifications')
+      if (requestId === loadRequest.current) setList(items)
     } catch (e) {
-      setError(e.message || 'Could not load activity. Please try again.')
+      if (requestId === loadRequest.current) {
+        setError(e.message || 'Could not load activity. Please try again.')
+      }
     }
   }, [])
   useEffect(() => { load() }, [load])
