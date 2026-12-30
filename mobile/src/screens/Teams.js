@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Alert, DeviceEventEmitter, FlatList, Modal, Pressable, ScrollView, SectionList, Switch, Text, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { api, get, patch, post } from '../api'
@@ -9,10 +10,11 @@ import { Composer, MessageRow, Screen } from '../messages'
 
 // Bottom sheet with a list of choices: [label, onPress, isDanger].
 function Sheet({ visible, items, onClose }) {
+  const insets = useSafeAreaInsets()
   return (
     <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
       <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,.35)', justifyContent: 'flex-end' }} onPress={onClose}>
-        <View style={{ backgroundColor: '#fff', borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingBottom: 28 }}>
+        <View style={{ backgroundColor: '#fff', borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingBottom: Math.max(insets.bottom, 48) + 16 }}>
           {items.map(([label, onPress, danger]) => (
             <Pressable key={label} style={s.listRow} onPress={() => { onClose(); onPress() }}>
               <Text style={[s.title, { fontWeight: '500' }, danger && { color: C.danger }]}>{label}</Text>

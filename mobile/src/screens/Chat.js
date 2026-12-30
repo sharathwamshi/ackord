@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ActivityIndicator, Alert, Animated, DeviceEventEmitter, FlatList, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { get, patch, post } from '../api'
@@ -139,6 +140,7 @@ export function startCall(navigation, body) {
 
 // The three-dot menu in a chat header, with the same options as the web app.
 function ChatMenu({ visible, conv, onClose, onChange, onLeft }) {
+  const insets = useSafeAreaInsets()
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState('')
   if (!conv) return null
@@ -164,7 +166,7 @@ function ChatMenu({ visible, conv, onClose, onChange, onLeft }) {
   return (
     <Modal transparent animationType="fade" visible={visible} onRequestClose={close}>
       <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,.35)', justifyContent: renaming ? 'center' : 'flex-end' }} onPress={close}>
-        <Pressable onPress={() => {}} style={{ backgroundColor: '#fff', borderRadius: 16, paddingVertical: 8, paddingBottom: 28, marginHorizontal: renaming ? 20 : 0 }}>
+        <Pressable onPress={() => {}} style={{ backgroundColor: '#fff', borderRadius: 16, paddingVertical: 8, paddingBottom: renaming ? 12 : Math.max(insets.bottom, 48) + 16, marginHorizontal: renaming ? 20 : 0 }}>
           {renaming ? (
             <View style={{ padding: 16, gap: 12 }}>
               <Text style={s.title}>Group name</Text>
