@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ActivityIndicator, Alert, Animated, DeviceEventEmitter, FlatList, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, AppState, DeviceEventEmitter, FlatList, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native'
 import { useFocusEffect } from '@react-navigation/native'
 import { get, patch, post } from '../api'
 import { useApp } from '../store'
 import { usePull } from '../pull'
 import { Avatar, Button, C, Empty, Loading, s, timeShort } from '../ui'
-import { Composer, MessageRow, Screen } from '../messages'
+import { Composer, DayLabel, MessageRow, Screen } from '../messages'
 
 // Drag a row to the left to delete it. A short drag springs back.
 function SwipeRow({ onDelete, children }) {
@@ -188,37 +188,48 @@ export function Conversation({ route, navigation }) {
   const [msgs, setMsgs] = useState(null)
   const [conv, setConv] = useState(null)
   const [typing, setTyping] = useState('')
-  const [reads, setReads] = useState({})
   const [menu, setMenu] = useState(false)
   const listRef = useRef(null)
 
+  // Mark as read only when this chat is really on screen.
+  const seeNow = useCallback(() => {
+    if (AppState.currentState === 'active' && navigation.isFocused()) markRead({ conversation_id: id })
+  }, [id, markRead, navigation])
+
   const reload = useCallback(() => {
-    markRead({ conversation_id: id })
+    seeNow()
     return Promise.all([
-      get(`/api/conversations/${id}`).then((c) => { setConv(c); setReads(c.reads || {}) }).catch(() => {}),
+      get(`/api/conversations/${id}`).then(setConv).catch(() => {}),
       get(`/api/conversations/${id}/messages`).then((d) => setMsgs(d.messages)).catch(() => setMsgs((l) => l || [])),
     ])
-  }, [id, markRead])
+  }, [id, seeNow])
   const nearBottom = useRef(true)
   const pull = usePull(async () => { await reload(); await refreshAll() })
   const [spin, setSpin] = useState(false)
   const tapRefresh = useCallback(async () => { setSpin(true); try { await reload() } catch (e) { /* ignore */ } setTimeout(() => setSpin(false), 700) }, [reload])
   useEffect(() => { reload() }, [reload])
+  // Reload when you come back to this screen or reopen the app.
+  useEffect(() => {
+    const offFocus = navigation.addListener('focus', reload)
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active' && navigation.isFocused()) reload() })
+    return () => { offFocus(); sub.remove() }
+  }, [navigation, reload])
   useEffect(() => {
     const up = (m) => {
       if (m.conversation_id !== id) return
       setMsgs((l) => (l ? (l.some((x) => x.id === m.id) ? l.map((x) => (x.id === m.id ? m : x)) : [...l, m]) : l))
-      markRead({ conversation_id: id })
+      if (m.sender && m.sender.id !== user.id) seeNow()
     }
     let t
-    const offs = [on('message:new', up), on('message:update', up), on('conversation:read', (d) => {
-      if (d.conversation_id === id) setReads((r) => ({ ...r, [d.user_id]: d.at }))
+    const offs = [on('message:new', up), on('message:update', up), on('read', (d) => {
+      // Someone read this chat: reload the messages to get the new read_by.
+      if (d.conversation_id === id) get(`/api/conversations/${id}/messages`).then((r) => setMsgs(r.messages)).catch(() => {})
     }), on('typing', (d) => {
       if (d.conversation_id !== id) return
       setTyping(`${d.name} is typing…`); clearTimeout(t); t = setTimeout(() => setTyping(''), 3500)
     })]
     return () => offs.forEach((f) => f())
-  }, [on, id, markRead])
+  }, [on, id, seeNow, user.id])
   useLayoutEffect(() => {
     const other = conv && conv.members.find((m) => m.id !== user.id)
     const live = other && people[other.id]
@@ -241,7 +252,7 @@ export function Conversation({ route, navigation }) {
 
   if (msgs === null) return <Loading />
   const others = conv ? conv.members.filter((m) => m.id !== user.id).map((m) => m.id) : []
-  const isSeen = (m) => others.length > 0 && others.every((uid) => reads[uid] && new Date(reads[uid]).getTime() >= new Date(m.created_at).getTime())
+  const isSeen = (m) => others.length > 0 && others.every((uid) => (m.read_by || []).some((p) => p.id === uid))
   return (
     <Screen>
       {msgs.length === 0 ? (
@@ -250,8 +261,13 @@ export function Conversation({ route, navigation }) {
         </ScrollView>
       ) : (
         <FlatList ref={listRef} data={msgs} keyExtractor={(m) => String(m.id)}
-          renderItem={({ item }) => <MessageRow m={item} navigation={navigation} bubble seen={isSeen(item)} />}
-          extraData={reads}
+          renderItem={({ item, index }) => (
+            <View>
+              {(index === 0 || new Date(msgs[index - 1].created_at).toDateString() !== new Date(item.created_at).toDateString()) && <DayLabel at={item.created_at} />}
+              <MessageRow m={item} navigation={navigation} bubble seen={isSeen(item)} />
+            </View>
+          )}
+          extraData={conv}
           refreshControl={pull}
           scrollEventThrottle={100}
           onScroll={(e) => { const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent; nearBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80 }}

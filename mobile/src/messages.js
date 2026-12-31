@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Alert, Keyboard, Linking, Modal, Platform, Pressable, ScrollView, StatusBar, Text, TextInput, View } from 'react-native'
 import * as DocumentPicker from 'expo-document-picker'
 import * as ImagePicker from 'expo-image-picker'
+import * as Clipboard from 'expo-clipboard'
+import AsyncStorage from '@react-native-async-storage/async-storage'
+import { Ionicons } from '@expo/vector-icons'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { api, fileUrl, get, patch, post, upload } from './api'
 import { useApp } from './store'
 import { Avatar, C, s, timeShort } from './ui'
@@ -57,20 +61,120 @@ export function MeetingCard({ id, navigation }) {
   )
 }
 
+// "Delete for me" hides messages on this phone only. Everyone else still sees them.
+const HIDDEN_KEY = 'ackord.hidden'
+let hidden = new Set()
+const watchers = new Set()
+const tell = () => watchers.forEach((f) => f())
+AsyncStorage.getItem(HIDDEN_KEY).then((v) => { hidden = new Set([...hidden, ...JSON.parse(v || '[]')]); tell() }).catch(() => {})
+function hideForMe(id) {
+  hidden.add(id); tell()
+  AsyncStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden])).catch(() => {})
+}
+function useHidden(id) {
+  const [, redraw] = useState(0)
+  useEffect(() => { const f = () => redraw((n) => n + 1); watchers.add(f); return () => watchers.delete(f) }, [])
+  return hidden.has(id)
+}
+
+// The centred "Today", "Yesterday", "Tuesday" or date label between days.
+export function DayLabel({ at }) {
+  const d = new Date(at)
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5)
+  const label = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? d.toLocaleDateString([], { weekday: 'long' }) : d.toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })
+  return (
+    <View style={{ alignItems: 'center', marginVertical: 8 }}>
+      <Text style={{ fontSize: 12, fontWeight: '600', color: '#6B7280', backgroundColor: '#E6E8EF', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 3, overflow: 'hidden' }}>{label}</Text>
+    </View>
+  )
+}
+
+// WhatsApp-style menu shown when you hold a message.
+function MessageActions({ m, mine, isAdmin, onReply, onClose }) {
+  const insets = useSafeAreaInsets()
+  const [mode, setMode] = useState('menu') // menu | edit | forward
+  const [text, setText] = useState(m.body || '')
+  const [chats, setChats] = useState([])
+  const plain = (m.body || '').replace(/\n?\[meeting:\d+\]/g, '').replace(/\*\*/g, '')
+  const files = m.files || []
+  const run = async (action, done) => {
+    onClose()
+    try { await action(); if (done) Alert.alert(done) } catch (e) { Alert.alert(e.message) }
+  }
+  const forward = async () => {
+    setMode('forward')
+    try { setChats(await get('/api/conversations')) } catch (e) { Alert.alert(e.message) }
+  }
+  const remove = () => {
+    onClose()
+    Alert.alert('Delete for everyone?', undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => api(`/api/messages/${m.id}`, { method: 'DELETE' }).catch((e) => Alert.alert(e.message)) },
+    ])
+  }
+  const items = m.deleted ? [['eye-off-outline', 'Delete for me', () => { onClose(); hideForMe(m.id) }, true]] : [
+    onReply && ['arrow-undo-outline', 'Reply', () => { onClose(); onReply() }],
+    ['bookmark-outline', 'Save', () => run(() => post(`/api/messages/${m.id}/save`), 'Saved list updated.')],
+    ['pin-outline', m.pinned ? 'Unpin' : 'Pin', () => run(() => post(`/api/messages/${m.id}/pin`))],
+    !!plain && ['copy-outline', 'Copy text', () => run(() => Clipboard.setStringAsync(plain))],
+    files.length > 0 && ['download-outline', 'Download', () => run(async () => { for (const f of files) await Linking.openURL(fileUrl(f.id)) })],
+    !!plain && ['arrow-redo-outline', 'Forward', forward],
+    mine && !!plain && ['create-outline', 'Edit', () => setMode('edit')],
+    ['eye-off-outline', 'Delete for me', () => { onClose(); hideForMe(m.id) }, true],
+    !m.deleted && (mine || isAdmin) && ['trash-outline', 'Delete for everyone', remove, true],
+  ].filter(Boolean)
+
+  return (
+    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+      <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,.4)', justifyContent: mode === 'edit' ? 'center' : 'flex-end' }} onPress={onClose}>
+        <Pressable onPress={() => {}} style={{ backgroundColor: '#fff', borderRadius: 18, maxHeight: '80%', marginHorizontal: mode === 'edit' ? 20 : 0, paddingTop: 8, paddingBottom: mode === 'edit' ? 8 : Math.max(insets.bottom, 48) + 8 }}>
+          {mode === 'menu' && (
+            <ScrollView>
+              {!m.deleted && <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 12, borderBottomWidth: 1, borderColor: C.line }}>
+                {QUICK.map((e) => <Pressable key={e} accessibilityLabel={`React ${e}`} onPress={() => run(() => post(`/api/messages/${m.id}/react`, { emoji: e }))}><Text style={{ fontSize: 28 }}>{e}</Text></Pressable>)}
+              </View>}
+              {items.map(([icon, label, onPress, danger]) => (
+                <Pressable key={label} onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 18, paddingHorizontal: 22, paddingVertical: 13 }}>
+                  <Ionicons name={icon} size={22} color={danger ? C.danger : '#6B7280'} />
+                  <Text style={{ fontSize: 16, color: danger ? C.danger : C.text }}>{label}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
+          {mode === 'edit' && (
+            <View style={{ padding: 16, gap: 12 }}>
+              <Text style={s.title}>Edit message</Text>
+              <TextInput value={text} onChangeText={setText} multiline autoFocus style={{ borderWidth: 1, borderColor: C.line, borderRadius: 10, padding: 10, maxHeight: 160, color: C.text }} />
+              <Pressable disabled={!text.trim()} onPress={() => run(() => patch(`/api/messages/${m.id}`, { body: text }))} style={{ alignSelf: 'flex-end', padding: 6 }}>
+                <Text style={{ color: C.brand, fontWeight: '700' }}>Save</Text>
+              </Pressable>
+            </View>
+          )}
+          {mode === 'forward' && (
+            <ScrollView>
+              <Text style={[s.title, { padding: 16 }]}>Forward to</Text>
+              {chats.map((c) => (
+                <Pressable key={c.id} style={s.listRow} onPress={() => run(() => post(`/api/conversations/${c.id}/messages`, { body: plain }), 'Message forwarded.')}>
+                  <Text style={s.title}>{c.title}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  )
+}
+
 export function MessageRow({ m, navigation, bubble, onReply, seen }) {
   const { user } = useApp()
   const mine = m.sender && m.sender.id === user.id
   const meetingIds = [...(m.body || '').matchAll(/\[meeting:(\d+)\]/g)].map((x) => x[1])
+  const [menu, setMenu] = useState(false)
   const react = (e) => post(`/api/messages/${m.id}/react`, { emoji: e }).catch(() => {})
-  const actions = () => {
-    if (m.deleted) return
-    const btns = QUICK.slice(0, 3).map((e) => ({ text: `${e} React`, onPress: () => react(e) }))
-    if (onReply) btns.push({ text: 'Reply', onPress: onReply })
-    btns.push({ text: 'Save', onPress: () => post(`/api/messages/${m.id}/save`) })
-    if (mine) btns.push({ text: 'Delete', style: 'destructive', onPress: () => api(`/api/messages/${m.id}`, { method: 'DELETE' }).catch((e) => Alert.alert(e.message)) })
-    btns.push({ text: 'Cancel', style: 'cancel' })
-    Alert.alert('Message', undefined, btns)
-  }
+  const actions = () => setMenu(true)
+  const gone = useHidden(m.id)
+  if (gone) return null
   if (m.kind === 'system') {
     return (
       <View style={{ alignItems: 'center', marginVertical: 6, paddingHorizontal: 12 }}>
@@ -85,12 +189,7 @@ export function MessageRow({ m, navigation, bubble, onReply, seen }) {
       style={{ flexDirection: right ? 'row-reverse' : 'row', gap: 8, paddingHorizontal: 12, paddingVertical: 5, alignSelf: right ? 'flex-end' : 'stretch', maxWidth: bubble ? '88%' : '100%' }}>
       {!right && <Avatar user={m.sender} size={30} />}
       <View style={{ flexShrink: 1, alignItems: right ? 'flex-end' : 'flex-start' }}>
-        <View style={[s.row, { gap: 6, marginBottom: 2 }]}>
-          {!right && <Text style={{ fontWeight: '600', fontSize: 13, color: C.text }}>{m.sender.name}</Text>}
-          <Text style={{ fontSize: 11, color: C.text3 }}>{timeShort(m.created_at)}{m.edited ? ' · Edited' : ''}</Text>
-          {bubble && mine && !m.deleted ? <Text style={{ fontSize: 12, fontWeight: '700', color: seen ? '#34B7F1' : C.text3 }}>{seen ? '✓✓' : '✓'}</Text> : null}
-          {m.important && <Text style={{ fontSize: 11, color: C.danger, fontWeight: '700' }}>IMPORTANT</Text>}
-        </View>
+        {!right && <Text style={{ fontWeight: '600', fontSize: 13, color: C.text, marginBottom: 2 }}>{m.sender.name}</Text>}
         <View style={bubble ? { backgroundColor: right ? C.brandSoft : C.surface, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 7 } : null}>
           {m.subject ? <Text style={{ fontWeight: '700', fontSize: 16, marginBottom: 3, color: C.text }}>{m.subject}</Text> : null}
           {m.deleted ? <Text style={[s.sub, { fontStyle: 'italic' }]}>This message has been deleted.</Text> : <MessageText text={m.body} />}
@@ -100,6 +199,14 @@ export function MessageRow({ m, navigation, bubble, onReply, seen }) {
               <Text style={{ color: C.brand, fontWeight: '600' }}>📎 {f.filename}</Text>
             </Pressable>
           ))}
+        </View>
+        {/* Time and ticks sit under the message. Two ticks and "Seen" mean it has been read. */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
+          {m.important && <Text style={{ fontSize: 11, color: C.danger, fontWeight: '700' }}>IMPORTANT</Text>}
+          {m.pinned && !m.deleted && <Ionicons name="pin" size={12} color="#6B7280" />}
+          <Text style={{ fontSize: 11, color: C.text3 }}>{new Date(m.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}{m.edited ? ' · Edited' : ''}</Text>
+          {bubble && mine && !m.deleted ? <Ionicons name={seen ? 'checkmark-done' : 'checkmark'} size={16} color="#9CA3AF" /> : null}
+          {bubble && mine && !m.deleted && seen ? <Text style={{ fontSize: 11, color: C.text3 }}>Seen</Text> : null}
         </View>
         {m.reactions && m.reactions.length > 0 && (
           <View style={[s.row, { gap: 4, marginTop: 4 }]}>
@@ -111,6 +218,7 @@ export function MessageRow({ m, navigation, bubble, onReply, seen }) {
           </View>
         )}
       </View>
+      {menu && <MessageActions m={m} mine={mine} isAdmin={user.role === 'admin'} onReply={onReply} onClose={() => setMenu(false)} />}
     </Pressable>
   )
 }
