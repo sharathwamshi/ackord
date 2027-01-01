@@ -161,6 +161,9 @@ def delete_team(tid):
             Reaction.query.filter(Reaction.message_id.in_(message_ids)).delete(synchronize_session=False)
             SavedMessage.query.filter(SavedMessage.message_id.in_(message_ids)).delete(synchronize_session=False)
             Attachment.query.filter(Attachment.message_id.in_(message_ids)).delete(synchronize_session=False)
+            # Thread replies point at their parent message (messages.parent_id FK). MySQL checks
+            # foreign keys row by row, so unlink replies first or the bulk delete fails on any thread.
+            Message.query.filter(Message.id.in_(message_ids)).update({"parent_id": None}, synchronize_session=False)
             Message.query.filter(Message.id.in_(message_ids)).delete(synchronize_session=False)
 
         Attachment.query.filter(Attachment.channel_id.in_(channel_ids)).delete(synchronize_session=False)
@@ -172,8 +175,8 @@ def delete_team(tid):
     Notification.query.filter(Notification.link.like(f"team:{t.id}%")).delete(synchronize_session=False)
     name = t.name
     db.session.delete(t)
+    audit("team.delete", name)  # before commit, otherwise the audit entry is never saved
     db.session.commit()
-    audit("team.delete", name)
     emit_users(member_ids, "teams:changed", {})
     return jsonify({"ok": True})
 

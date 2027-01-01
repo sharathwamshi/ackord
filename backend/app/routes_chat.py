@@ -4,13 +4,14 @@ import uuid
 from datetime import datetime
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
+from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
 from .common import (auth_required, body, can_access_channel, can_access_conv, channel_user_ids,
                      conv_dict, conv_user_ids, emit_users, err, message_dict, notify)
 from .extensions import db
 from .models import (Attachment, Channel, ChannelRead, Conversation, ConversationMember, Message,
-                     Reaction, SavedMessage, Team, Tenant, User)
+                     MessageDelivery, Reaction, SavedMessage, Team, Tenant, User)
 from .push import send_push
 
 bp = Blueprint("chat", __name__, url_prefix="/api")
@@ -119,8 +120,7 @@ def post_channel_message(cid):
 @bp.get("/conversations")
 @auth_required
 def conversations():
-    include_hidden = request.args.get("hidden", "").lower() in ("1", "true")
-    mems = ConversationMember.query.filter_by(user_id=g.user.id, hidden=include_hidden).all()
+    mems = ConversationMember.query.filter_by(user_id=g.user.id).all()
     ids = [m.conversation_id for m in mems]
     if not ids:
         return jsonify([])
@@ -144,7 +144,6 @@ def start_conversation():
             if m.conversation_id in mine:
                 c = db.session.get(Conversation, m.conversation_id)
                 if c.kind == "dm":
-                    ConversationMember.query.filter_by(conversation_id=c.id, user_id=g.user.id).update({"hidden": False})
                     db.session.commit()
                     return jsonify(conv_dict(c, g.user))
     c = Conversation(tenant_id=g.user.tenant_id, kind="dm" if len(ids) == 2 else "group",
@@ -175,7 +174,7 @@ def update_conversation(cid):
         return err("Chat not found.", 404)
     d = body()
     mine = ConversationMember.query.filter_by(conversation_id=cid, user_id=g.user.id).first()
-    for f in ("muted", "pinned", "hidden"):
+    for f in ("muted", "pinned"):
         if f in d:
             setattr(mine, f, bool(d[f]))
     if "title" in d and c.kind == "group":
@@ -183,6 +182,18 @@ def update_conversation(cid):
         emit_users(conv_user_ids(cid), "conversations:changed", {})
     db.session.commit()
     return jsonify(conv_dict(c, g.user))
+
+
+@bp.delete("/conversations/<int:cid>")
+@auth_required
+def delete_conversation_for_user(cid):
+    conversation = db.session.get(Conversation, cid)
+    if not can_access_conv(g.user, conversation):
+        return err("Chat not found.", 404)
+    ConversationMember.query.filter_by(conversation_id=cid, user_id=g.user.id).delete()
+    db.session.commit()
+    emit_users(conv_user_ids(cid) + [g.user.id], "conversations:changed", {})
+    return jsonify({"deleted": True})
 
 
 @bp.post("/conversations/<int:cid>/members")
@@ -280,7 +291,6 @@ def post_conv_message(cid):
     c.last_message_at = datetime.utcnow()
     members = ConversationMember.query.filter_by(conversation_id=cid).all()
     for mem in members:
-        mem.hidden = False
         if mem.user_id == g.user.id:
             mem.last_read_at = datetime.utcnow()
     recipients = [x.user_id for x in members]
@@ -294,6 +304,28 @@ def post_conv_message(cid):
             if u.push_token and u.presence() != "dnd":
                 send_push(u.push_token, g.user.name, text[:140] or "Sent a file", {"link": f"conv:{cid}"})
     return jsonify(data)
+
+
+@bp.post("/messages/<int:mid>/delivered")
+@auth_required
+def acknowledge_message_delivery(mid):
+    message = db.session.get(Message, mid)
+    conversation = db.session.get(Conversation, message.conversation_id) if message and message.conversation_id else None
+    if not message or not can_access_conv(g.user, conversation):
+        return err("Message not found.", 404)
+    if message.sender_id == g.user.id or message.deleted_at:
+        return jsonify({"delivered": False})
+    receipt = MessageDelivery.query.filter_by(message_id=mid, user_id=g.user.id).first()
+    if not receipt:
+        try:
+            db.session.add(MessageDelivery(message_id=mid, user_id=g.user.id))
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            if not MessageDelivery.query.filter_by(message_id=mid, user_id=g.user.id).first():
+                raise
+        emit_users(conv_user_ids(message.conversation_id), "message:update", message_dict(message))
+    return jsonify({"delivered": True})
 
 
 @bp.post("/read")
@@ -336,6 +368,68 @@ def _root(m):
     return db.session.get(Message, m.parent_id) if m.parent_id else m
 
 
+@bp.post("/messages/<int:mid>/forward")
+@auth_required
+def forward_message(mid):
+    source, _ = _msg_for_user(mid)
+    if not source or source.deleted_at:
+        return err("Message not found.", 404)
+
+    d = body()
+    conversation_id = d.get("conversation_id")
+    if type(conversation_id) is not int:
+        return err("Choose a chat to forward this message to.")
+    conversation = db.session.get(Conversation, conversation_id) if conversation_id else None
+    if not can_access_conv(g.user, conversation):
+        return err("Chat not found.", 404)
+
+    source_sender = db.session.get(User, source.sender_id)
+    forwarded_body = f"Forwarded from {source_sender.name if source_sender else 'a teammate'}:\n{source.body or ''}".strip()
+    forwarded = Message(
+        tenant_id=g.user.tenant_id,
+        conversation_id=conversation.id,
+        sender_id=g.user.id,
+        kind="text",
+        subject=f"Fwd: {source.subject}"[:200] if source.subject else None,
+        body=forwarded_body,
+    )
+    db.session.add(forwarded)
+    db.session.flush()
+
+    attachments = Attachment.query.filter_by(message_id=source.id).all()
+    for attachment in attachments:
+        db.session.add(Attachment(
+            tenant_id=attachment.tenant_id,
+            message_id=forwarded.id,
+            conversation_id=conversation.id,
+            uploader_id=g.user.id,
+            filename=attachment.filename,
+            stored_name=attachment.stored_name,
+            size=attachment.size,
+            mime=attachment.mime,
+        ))
+
+    now = datetime.utcnow()
+    conversation.last_message_at = now
+    members = ConversationMember.query.filter_by(conversation_id=conversation.id).all()
+    for member in members:
+        if member.user_id == g.user.id:
+            member.last_read_at = now
+    db.session.commit()
+
+    recipients = [member.user_id for member in members]
+    data = message_dict(forwarded)
+    emit_users(recipients, "message:new", data)
+    preview = forwarded_body[:140] or "Forwarded a file"
+    for member in members:
+        if member.user_id == g.user.id or member.muted:
+            continue
+        recipient = db.session.get(User, member.user_id)
+        if recipient.push_token and recipient.presence() != "dnd":
+            send_push(recipient.push_token, g.user.name, preview, {"link": f"conv:{conversation.id}"})
+    return jsonify(data)
+
+
 @bp.patch("/messages/<int:mid>")
 @auth_required
 def edit_message(mid):
@@ -372,13 +466,15 @@ def react(mid):
     m, rec = _msg_for_user(mid)
     if not m:
         return err("Message not found.", 404)
-    emoji = (body().get("emoji") or "")[:16]
+    d = body()
+    emoji = (d.get("emoji") or "")[:16]
     if not emoji:
         return err("Pick a reaction.")
+    remove = bool(d.get("remove"))
     r = Reaction.query.filter_by(message_id=mid, user_id=g.user.id, emoji=emoji).first()
     if r:
         db.session.delete(r)
-    else:
+    elif not remove:
         db.session.add(Reaction(message_id=mid, user_id=g.user.id, emoji=emoji))
         if m.sender_id and m.sender_id != g.user.id and m.channel_id:
             notify(m.sender_id, "reaction", f"{g.user.name} reacted {emoji} to your message",
@@ -466,6 +562,10 @@ def _file_for_user(fid):
     a = db.session.get(Attachment, fid)
     if not a or a.tenant_id != g.user.tenant_id:
         return None
+    if a.message_id:
+        message = db.session.get(Message, a.message_id)
+        if not message or message.deleted_at:
+            return None
     if a.channel_id and not can_access_channel(g.user, db.session.get(Channel, a.channel_id)):
         return None
     if a.conversation_id and not can_access_conv(g.user, db.session.get(Conversation, a.conversation_id)):
@@ -492,10 +592,16 @@ def delete_file(fid):
     a = _file_for_user(fid)
     if not a or (a.uploader_id != g.user.id and g.user.role != "admin"):
         return err("You can only delete files you uploaded.", 403)
-    try:
-        os.remove(os.path.join(current_app.config["UPLOAD_DIR"], str(a.tenant_id), a.stored_name))
-    except OSError:
-        pass
+    shared_file = Attachment.query.filter(
+        Attachment.tenant_id == a.tenant_id,
+        Attachment.stored_name == a.stored_name,
+        Attachment.id != a.id,
+    ).first()
+    if not shared_file:
+        try:
+            os.remove(os.path.join(current_app.config["UPLOAD_DIR"], str(a.tenant_id), a.stored_name))
+        except OSError:
+            pass
     db.session.delete(a)
     db.session.commit()
     return jsonify({"ok": True})
@@ -507,7 +613,8 @@ def channel_files(cid):
     if not can_access_channel(g.user, db.session.get(Channel, cid)):
         return err("Channel not found.", 404)
     rows = Attachment.query.filter(Attachment.channel_id == cid, Attachment.message_id.isnot(None)).order_by(Attachment.id.desc()).all()
-    return jsonify([dict(a.to_dict(), uploader=(db.session.get(User, a.uploader_id).name if a.uploader_id else "")) for a in rows])
+    return jsonify([dict(a.to_dict(), uploader=(db.session.get(User, a.uploader_id).name if a.uploader_id else ""))
+                    for a in rows if _file_for_user(a.id)])
 
 
 @bp.get("/conversations/<int:cid>/files")
@@ -516,7 +623,8 @@ def conv_files(cid):
     if not can_access_conv(g.user, db.session.get(Conversation, cid)):
         return err("Chat not found.", 404)
     rows = Attachment.query.filter(Attachment.conversation_id == cid, Attachment.message_id.isnot(None)).order_by(Attachment.id.desc()).all()
-    return jsonify([dict(a.to_dict(), uploader=(db.session.get(User, a.uploader_id).name if a.uploader_id else "")) for a in rows])
+    return jsonify([dict(a.to_dict(), uploader=(db.session.get(User, a.uploader_id).name if a.uploader_id else ""))
+                    for a in rows if _file_for_user(a.id)])
 
 
 @bp.get("/files")

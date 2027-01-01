@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AtSign, Reply, Heart, Users, CalendarDays, Bell, Phone, CheckCheck, RefreshCw, Trash2, Filter, ChevronDown, Check } from 'lucide-react'
+import { AtSign, Reply, Heart, Users, CalendarDays, Bell, Phone, CheckCheck, RefreshCw, Trash2 } from 'lucide-react'
 import { del, get, post } from '../api'
 import { useApp } from '../store'
 import { timeShort } from '../util'
-import { Avatar, Empty, Menu, Spinner } from '../components/ui'
+import { Avatar, Empty, Spinner } from '../components/ui'
 
 const ICON = { mention: AtSign, reply: Reply, reaction: Heart, team: Users, meeting: CalendarDays, call: Phone }
 const FILTERS = [
@@ -23,13 +23,23 @@ export function openLink(nav, link) {
   else if (p[0] === 'call') nav(`/app/meet/${p[1]}`)
 }
 
-export default function Activity() {
+export default function Activity({ title = 'Activity' }) {
   const { on, setBadges, refreshAll, toast } = useApp()
   const nav = useNavigate()
   const [list, setList] = useState(null)
   const [filter, setFilter] = useState('all')
+  const [error, setError] = useState('')
+  const [markingAll, setMarkingAll] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  const load = useCallback(() => get('/api/notifications').then(setList).catch(() => setList([])), [])
+  const load = useCallback(async () => {
+    setError('')
+    setList(null)
+    try {
+      setList(await get('/api/notifications'))
+    } catch (e) {
+      setError(e.message || 'Could not load activity. Please try again.')
+    }
+  }, [])
   useEffect(() => { load() }, [load])
   useEffect(() => on('notification', load), [on, load])
   useEffect(() => on('app:refresh', load), [on, load])
@@ -45,12 +55,16 @@ export default function Activity() {
     }
   }
   const markAll = async () => {
+    if (markingAll) return
+    setMarkingAll(true)
     try {
       await post('/api/notifications/read')
       setBadges((b) => ({ ...b, activity: 0 }))
       setList((items) => (items || []).map((item) => ({ ...item, read: true })))
     } catch (e) {
       toast(e.message, 'error')
+    } finally {
+      setMarkingAll(false)
     }
   }
   const clearAll = async () => {
@@ -64,35 +78,45 @@ export default function Activity() {
     }
   }
   const open = async (n) => {
-    if (!n.read) { post('/api/notifications/read', { ids: [n.id] }); setBadges((b) => ({ ...b, activity: Math.max(0, b.activity - 1) })) }
+    if (!n.read) {
+      try {
+        await post('/api/notifications/read', { ids: [n.id] })
+        setList((current) => current?.map((item) => item.id === n.id ? { ...item, read: true } : item))
+        setBadges((b) => ({ ...b, activity: Math.max(0, b.activity - 1) }))
+      } catch (e) {
+        toast(e.message, 'error')
+      }
+    }
     openLink(nav, n.link)
   }
   const shown = (list || []).filter((n) => filter === 'all' || (filter === 'unread' ? !n.read : n.kind === filter))
   return (
     <div className="page narrow">
       <div className="page-head">
-        <h2>Activity</h2>
+        <h2>{title}</h2>
         <div className="row gap-sm">
-          <div className="activity-filter-menu">
-            <Menu trigger={<button className="btn sm" aria-label={`Filter activity: ${FILTERS.find(([value]) => value === filter)?.[1] || 'All'}`}>
-              <Filter size={14} /> {FILTERS.find(([value]) => value === filter)?.[1] || 'All'} <ChevronDown size={14} />
-            </button>}>
-              {FILTERS.map(([value, label]) => (
-                <button key={value} type="button" onClick={() => setFilter(value)}>
-                  {filter === value ? <Check size={14} /> : <span className="menu-icon-space" />}{label}
-                </button>
-              ))}
-              <button className="danger" type="button" disabled={!list?.length} onClick={clearAll}><Trash2 size={14} /> Clear all</button>
-            </Menu>
-          </div>
+          <select className="btn sm activity-filter-select" aria-label="Filter activity" value={filter}
+            onChange={(e) => setFilter(e.target.value)}>
+            {FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+          <button className="btn sm danger-outline" type="button" disabled={!list?.length} onClick={clearAll}>
+            <Trash2 size={14} /> Clear all
+          </button>
           <button className="btn sm" type="button" onClick={refresh} disabled={refreshing} title="Refresh activity">
             <RefreshCw size={14} className={refreshing ? 'spinning' : ''} /> Refresh
           </button>
-          <button className="btn sm" onClick={markAll}><CheckCheck size={14} /> Mark all read</button>
+          <button className="btn sm" onClick={markAll} disabled={markingAll}>
+            <CheckCheck size={14} /> {markingAll ? 'Marking…' : 'Mark all read'}
+          </button>
         </div>
       </div>
       <div className="scroll">
-        {list === null ? <Spinner /> : shown.length === 0
+        {error ? (
+          <div className="form-error activity-error" role="alert">
+            <span>{error}</span>
+            <button className="btn sm" onClick={load}>Try again</button>
+          </div>
+        ) : list === null ? <Spinner /> : shown.length === 0
           ? <Empty icon={Bell} title="You're all caught up" text="Mentions, replies, reactions and invitations show up here." />
           : shown.map((n) => {
             const I = ICON[n.kind] || Bell

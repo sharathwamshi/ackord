@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Edit, Phone, Video, Search, Users, UserPlus, BellOff, Bell, Pin, Eye, EyeOff, LogOut, MessageSquare, Sparkles, MoreHorizontal, Trash2 } from 'lucide-react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, Edit, Phone, Video, Search, Users, UserPlus, BellOff, Bell, Pin, LogOut, MessageSquare, Sparkles, MoreHorizontal, Trash2 } from 'lucide-react'
 import { del, get, patch, post } from '../api'
 import { useApp } from '../store'
 import { dayLabel, timeShort, PRESENCE } from '../util'
@@ -25,13 +25,15 @@ export function NewChatModal({ onClose, onCreated, initial = [] }) {
   )
 }
 
-export function startCall(nav, toast, { conversation_id, user_ids, video }) {
+export function startCall(nav, toast, { conversation_id, user_ids, video, returnTo }) {
   return post('/api/calls', { conversation_id, user_ids, video })
-    .then((m) => nav(`/app/meet/${m.id}?video=${video ? 1 : 0}`))
+    .then((m) => nav(`/app/meet/${m.id}?video=${video ? 1 : 0}`, {
+      state: { returnTo: returnTo || (conversation_id ? `/app/chat/${conversation_id}` : '/app/calls') },
+    }))
     .catch((e) => toast(e.message, 'error'))
 }
 
-function ConvRow({ c, active, onClick, hidden, onRestore }) {
+function ConvRow({ c, active, onClick }) {
   const { user } = useApp()
   const other = c.members.find((m) => m.id !== user.id) || c.members[0]
   return (
@@ -45,7 +47,6 @@ function ConvRow({ c, active, onClick, hidden, onRestore }) {
             {c.unread > 0 && <i className="count">{c.unread}</i>}{c.muted && <BellOff size={12} className="muted" />}</span>
         </span>
       </button>
-      {hidden && <button className="icon-btn restore-chat" title="Unhide chat" aria-label={`Unhide ${c.title}`} onClick={onRestore}><Eye size={16} /></button>}
     </div>
   )
 }
@@ -57,15 +58,8 @@ export default function Chat() {
   const [list, setList] = useState(null)
   const [filter, setFilter] = useState('')
   const [newOpen, setNewOpen] = useState(false)
-  const [showHidden, setShowHidden] = useState(false)
 
-  const load = useCallback(() => get(`/api/conversations${showHidden ? '?hidden=1' : ''}`).then(setList).catch(() => setList([])), [showHidden])
-  const unhide = async (c) => {
-    try {
-      await patch(`/api/conversations/${c.id}`, { hidden: false })
-      load()
-    } catch (e) { toast(e.message, 'error') }
-  }
+  const load = useCallback(() => get('/api/conversations').then(setList).catch(() => setList([])), [])
   useEffect(() => { load() }, [load])
   useEffect(() => {
     const offs = [on('message:new', (m) => m.conversation_id && load()), on('conversations:changed', load), on('read', load)]
@@ -78,22 +72,18 @@ export default function Chat() {
     <div className={`split ${id ? 'has-detail' : ''}`}>
       <aside className="panel">
         <div className="panel-head">
-          <h2>{showHidden ? 'Hidden chats' : 'Chat'}</h2>
+          <h2>Chat</h2>
           <div className="row gap-sm">
-            <button className="btn ghost sm" title={showHidden ? 'Show chats' : 'Show hidden chats'} onClick={() => setShowHidden((v) => !v)}>
-              <EyeOff size={15} /> {showHidden ? 'Chats' : 'Hidden'}
-            </button>
-            {!showHidden && <button className="icon-btn" title="New chat" onClick={() => setNewOpen(true)}><Edit size={18} /></button>}
+            <button className="icon-btn" title="New chat" onClick={() => setNewOpen(true)}><Edit size={18} /></button>
           </div>
         </div>
         <div className="panel-search"><Search size={15} /><input placeholder="Filter by name" value={filter} onChange={(e) => setFilter(e.target.value)} /></div>
         <div className="panel-list">
           {list === null ? <Spinner /> : shown.length === 0
-            ? <Empty icon={MessageSquare} title={showHidden ? 'No hidden chats' : 'No chats yet'}
-              text={showHidden ? 'Chats you hide will appear here.' : 'Start a one-to-one or group chat.'}
-              action={!showHidden && <button className="btn primary" onClick={() => setNewOpen(true)}>New chat</button>} />
+            ? <Empty icon={MessageSquare} title="No chats yet" text="Start a one-to-one or group chat."
+              action={<button className="btn primary" onClick={() => setNewOpen(true)}>New chat</button>} />
             : shown.map((c) => <ConvRow key={c.id} c={c} active={String(c.id) === id}
-              onClick={() => nav(`/app/chat/${c.id}`)} hidden={showHidden} onRestore={() => unhide(c)} />)}
+              onClick={() => nav(`/app/chat/${c.id}`)} />)}
         </div>
       </aside>
       <section className="detail">
@@ -106,17 +96,33 @@ export default function Chat() {
 }
 
 export function useMessageStream(kind, id) {
-  const { on, markRead } = useApp()
+  const { on, markRead, user, toast } = useApp()
   const [msgs, setMsgs] = useState(null)
   const [hasMore, setHasMore] = useState(false)
   const base = kind === 'channel' ? `/api/channels/${id}/messages` : `/api/conversations/${id}/messages`
   const key = kind === 'channel' ? 'channel_id' : 'conversation_id'
+  const acknowledgeMessages = useCallback((messages) => {
+    messages.forEach((m) => {
+      if (m.conversation_id && m.sender?.id !== user.id
+        && !m.delivered_by?.some((person) => person.id === user.id)) {
+        post(`/api/messages/${m.id}/delivered`).catch(() => {})
+      }
+    })
+  }, [user.id])
+  const loadMessages = useCallback((showError = false) => get(base).then((d) => {
+    setMsgs(d.messages)
+    setHasMore(d.has_more)
+    acknowledgeMessages(d.messages)
+  }).catch((e) => {
+    if (showError) toast(e.message, 'error')
+    else setMsgs([])
+  }), [acknowledgeMessages, base, toast])
 
   useEffect(() => {
     setMsgs(null)
-    get(base).then((d) => { setMsgs(d.messages); setHasMore(d.has_more) }).catch(() => setMsgs([]))
+    loadMessages()
     markRead({ [key]: id })
-  }, [base, id, key, markRead])
+  }, [id, key, loadMessages, markRead])
 
   useEffect(() => {
     const upsert = (m) => {
@@ -135,15 +141,17 @@ export function useMessageStream(kind, id) {
       if (document.hasFocus()) markRead({ [key]: id })
     }
     const reloadOnRead = (data) => {
-      if (data?.conversation_id === Number(id)) get(base).then((d) => setMsgs(d.messages)).catch(() => {})
+      if (data?.conversation_id === Number(id)) loadMessages()
     }
-    const offs = [on('message:new', upsert), on('message:update', upsert), on('read', reloadOnRead)]
+    const offs = [on('message:new', upsert), on('message:update', upsert), on('read', reloadOnRead),
+      on('app:refresh', () => loadMessages(true))]
     return () => offs.forEach((f) => f())
-  }, [on, id, key, markRead])
+  }, [on, id, key, loadMessages, user.id, markRead])
 
   const loadMore = async () => {
     if (!msgs || !msgs.length) return
     const d = await get(`${base}?before=${msgs[0].id}`)
+    acknowledgeMessages(d.messages)
     setMsgs((l) => [...d.messages, ...l]); setHasMore(d.has_more)
   }
   return { msgs, setMsgs, hasMore, loadMore }
@@ -154,6 +162,7 @@ function DayDivider({ label }) { return <div className="day-divider"><span>{labe
 function Conversation({ id, onChanged }) {
   const { user, on, toast, people } = useApp()
   const nav = useNavigate()
+  const location = useLocation()
   const [conv, setConv] = useState(null)
   const [tab, setTab] = useState('chat')
   const [addOpen, setAddOpen] = useState(false)
@@ -179,11 +188,12 @@ function Conversation({ id, onChanged }) {
   const live = other && people[other.id]
   const update = async (body) => { try { setConv(await patch(`/api/conversations/${id}`, body)); onChanged() } catch (e) { toast(e.message, 'error') } }
   const deleteChat = async () => {
-    if (!window.confirm('Delete this chat from your chat list? It will only be hidden for you.')) return
+    if (!window.confirm('Delete this chat for you? Other participants will keep their chat history. This cannot be undone.')) return
     try {
-      await patch(`/api/conversations/${id}`, { hidden: true })
+      await del(`/api/conversations/${id}`)
       onChanged()
       nav('/app/chat')
+      toast('Chat deleted.')
     } catch (e) { toast(e.message, 'error') }
   }
 
@@ -203,8 +213,8 @@ function Conversation({ id, onChanged }) {
           <Tabs value={tab} onChange={setTab} tabs={[{ value: 'chat', label: 'Chat' }, { value: 'files', label: 'Files' }]} />
         </div>
         <div className="row gap-sm">
-          <button className="btn ghost" title="Video call" onClick={() => startCall(nav, toast, { conversation_id: id, video: true })}><Video size={18} /></button>
-          <button className="btn ghost" title="Audio call" onClick={() => startCall(nav, toast, { conversation_id: id, video: false })}><Phone size={18} /></button>
+          <button className="btn ghost" title="Video call" onClick={() => startCall(nav, toast, { conversation_id: id, video: true, returnTo: location.pathname + location.search })}><Video size={18} /></button>
+          <button className="btn ghost" title="Audio call" onClick={() => startCall(nav, toast, { conversation_id: id, video: false, returnTo: location.pathname + location.search })}><Phone size={18} /></button>
           <button className="btn ghost" title="Summarise with Assistant" onClick={() => setAi(true)}><Sparkles size={18} /></button>
           <button className="btn ghost danger" title="Delete chat" aria-label="Delete chat" onClick={deleteChat}><Trash2 size={18} /></button>
           {conv.kind !== 'dm' && (user.role === 'admin' || conv.created_by === user.id) && <button className="btn ghost" title="Manage people" aria-label="Manage people" onClick={() => setAddOpen(true)}><UserPlus size={18} /></button>}
@@ -212,7 +222,6 @@ function Conversation({ id, onChanged }) {
             <button onClick={() => update({ pinned: !conv.pinned })}><Pin size={15} /> {conv.pinned ? 'Unpin' : 'Pin'} chat</button>
             <button onClick={() => update({ muted: !conv.muted })}>{conv.muted ? <Bell size={15} /> : <BellOff size={15} />} {conv.muted ? 'Unmute' : 'Mute'}</button>
             {conv.kind === 'group' && <button onClick={() => setRename(true)}><Edit size={15} /> Rename group</button>}
-            <button onClick={() => { update({ hidden: true }); nav('/app/chat') }}><EyeOff size={15} /> Hide chat</button>
             {conv.kind !== 'dm' && <button className="danger" onClick={async () => { await post(`/api/conversations/${id}/leave`); onChanged(); nav('/app/chat') }}><LogOut size={15} /> Leave</button>}
           </Menu>
         </div>

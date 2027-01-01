@@ -200,9 +200,16 @@ export function Conversation({ route, navigation }) {
     seeNow()
     return Promise.all([
       get(`/api/conversations/${id}`).then(setConv).catch(() => {}),
-      get(`/api/conversations/${id}/messages`).then((d) => setMsgs(d.messages)).catch(() => setMsgs((l) => l || [])),
+      get(`/api/conversations/${id}/messages`).then((d) => {
+        setMsgs(d.messages)
+        d.messages.forEach((m) => {
+          if (m.sender?.id !== user.id && !m.delivered_by?.some((person) => person.id === user.id)) {
+            post(`/api/messages/${m.id}/delivered`).catch(() => {})
+          }
+        })
+      }).catch(() => setMsgs((l) => l || [])),
     ])
-  }, [id, seeNow])
+  }, [id, seeNow, user.id])
   const nearBottom = useRef(true)
   const pull = usePull(async () => { await reload(); await refreshAll() })
   const [spin, setSpin] = useState(false)
@@ -220,11 +227,13 @@ export function Conversation({ route, navigation }) {
       setMsgs((l) => (l ? (l.some((x) => x.id === m.id) ? l.map((x) => (x.id === m.id ? m : x)) : [...l, m]) : l))
       if (m.sender && m.sender.id !== user.id) seeNow()
     }
+    const reloadOnRead = (data) => {
+      if (data?.conversation_id === id) {
+        get(`/api/conversations/${id}/messages`).then((d) => setMsgs(d.messages)).catch(() => {})
+      }
+    }
     let t
-    const offs = [on('message:new', up), on('message:update', up), on('read', (d) => {
-      // Someone read this chat: reload the messages to get the new read_by.
-      if (d.conversation_id === id) get(`/api/conversations/${id}/messages`).then((r) => setMsgs(r.messages)).catch(() => {})
-    }), on('typing', (d) => {
+    const offs = [on('message:new', up), on('message:update', up), on('read', reloadOnRead), on('typing', (d) => {
       if (d.conversation_id !== id) return
       setTyping(`${d.name} is typing…`); clearTimeout(t); t = setTimeout(() => setTyping(''), 3500)
     })]

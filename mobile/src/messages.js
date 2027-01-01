@@ -205,7 +205,7 @@ export function MessageRow({ m, navigation, bubble, onReply, seen }) {
           {m.important && <Text style={{ fontSize: 11, color: C.danger, fontWeight: '700' }}>IMPORTANT</Text>}
           {m.pinned && !m.deleted && <Ionicons name="pin" size={12} color="#6B7280" />}
           <Text style={{ fontSize: 11, color: C.text3 }}>{new Date(m.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}{m.edited ? ' · Edited' : ''}</Text>
-          {bubble && mine && !m.deleted ? <Ionicons name={seen ? 'checkmark-done' : 'checkmark'} size={16} color="#9CA3AF" /> : null}
+          {bubble && mine && !m.deleted ? <Ionicons name={seen || m.delivered_by?.length ? 'checkmark-done' : 'checkmark'} size={16} color="#9CA3AF" /> : null}
           {bubble && mine && !m.deleted && seen ? <Text style={{ fontSize: 11, color: C.text3 }}>Seen</Text> : null}
         </View>
         {m.reactions && m.reactions.length > 0 && (

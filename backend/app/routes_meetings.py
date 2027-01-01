@@ -298,7 +298,14 @@ def start_call():
     if not can_access_conv(g.user, conv):
         return err("Chat not found.", 404)
     video = bool(d.get("video"))
-    m, _ = _create_meeting(f"Call with {g.user.name}", g.user, conversation_id=conv.id, call=True)
+    other_ids = [uid for uid in conv_user_ids(conv.id) if uid != g.user.id]
+    if len(other_ids) == 1:
+        other = db.session.get(User, other_ids[0])
+        title = f"Call with {other.name}" if other else "Call"
+    else:
+        title = f"Call with {conv.title or 'group'}"
+    m, _ = _create_meeting(title, g.user, conversation_id=conv.id, call=True)
+    m.end_at = None
     msg = Message(tenant_id=g.user.tenant_id, conversation_id=conv.id, sender_id=g.user.id, kind="call",
                   body=f"{'Video' if video else 'Audio'} call started\n[meeting:{m.id}]")
     db.session.add(msg)
@@ -318,6 +325,77 @@ def start_call():
     return jsonify(dict(meeting_dict(m, g.user), video=video))
 
 
+@bp.post("/meetings/<int:mid>/invite")
+@auth_required
+def invite_to_call(mid):
+    m = db.session.get(Meeting, mid)
+    if not m or not m.is_call or m.end_at is not None or not can_join(g.user, m):
+        return err("Call not found.", 404)
+    is_participant = (m.organizer_id == g.user.id or
+                      MeetingAttendee.query.filter_by(meeting_id=mid, user_id=g.user.id).first() or
+                      (m.conversation_id and can_access_conv(g.user, db.session.get(Conversation, m.conversation_id))))
+    if not is_participant:
+        return err("Only call participants can invite people.", 403)
+    selected = body().get("user_ids")
+    if not isinstance(selected, list) or not selected:
+        return err("Choose at least one person.")
+    try:
+        ids = {int(uid) for uid in selected}
+    except (TypeError, ValueError):
+        return err("Choose valid people.")
+    ids.discard(g.user.id)
+    if not ids:
+        return err("Choose at least one person.")
+    users = User.query.filter(User.id.in_(ids), User.tenant_id == g.user.tenant_id,
+                              User.is_active.is_(True)).all()
+    if len(users) != len(ids):
+        return err("One or more people could not be found.", 404)
+
+    already_in_call = {a.user_id for a in MeetingAttendee.query.filter_by(meeting_id=mid) if a.user_id}
+    if m.conversation_id:
+        already_in_call.update(conv_user_ids(m.conversation_id))
+    invited = ids - already_in_call
+    for uid in invited:
+        db.session.add(MeetingAttendee(meeting_id=mid, user_id=uid))
+    db.session.commit()
+
+    if invited:
+        video = bool(body().get("video"))
+        payload = {"meeting_id": m.id, "conversation_id": m.conversation_id,
+                   "video": video, "caller": user_brief(g.user.id)}
+        emit_users(invited, "call:incoming", payload)
+        from .push import send_push
+        for uid in invited:
+            user = db.session.get(User, uid)
+            if user.push_token:
+                send_push(user.push_token, f"Incoming {'video' if video else 'audio'} call",
+                          g.user.name, {"link": f"call:{m.id}", "video": video})
+    return jsonify({"invited": len(invited)})
+
+
+@bp.post("/calls/<int:mid>/end")
+@auth_required
+def end_call(mid):
+    m = db.session.get(Meeting, mid)
+    if not m or not m.is_call or not can_join(g.user, m):
+        return err("Call not found.", 404)
+    conv = db.session.get(Conversation, m.conversation_id) if m.conversation_id else None
+    is_participant = (m.organizer_id == g.user.id or
+                      MeetingAttendee.query.filter_by(meeting_id=mid, user_id=g.user.id).first() or
+                      (conv and can_access_conv(g.user, conv)))
+    if not is_participant:
+        return err("Only call participants can end the call.", 403)
+    if conv and conv.kind != "dm" and m.organizer_id != g.user.id:
+        return jsonify({"ended": False})
+    if m.end_at is None:
+        m.end_at = datetime.utcnow()
+        db.session.commit()
+        recipients = set(conv_user_ids(conv.id)) if conv else set()
+        recipients.update(a.user_id for a in MeetingAttendee.query.filter_by(meeting_id=mid) if a.user_id)
+        emit_users(recipients, "meeting:ended", {"meeting_id": m.id, "end_at": iso(m.end_at)})
+    return jsonify({"ended": True, "end_at": iso(m.end_at)})
+
+
 @bp.post("/calls/<int:mid>/decline")
 @auth_required
 def decline_call(mid):
@@ -332,7 +410,7 @@ def decline_call(mid):
 @auth_required
 def join(mid):
     m = db.session.get(Meeting, mid)
-    if not m or not can_join(g.user, m):
+    if not m or (m.is_call and m.end_at is not None) or not can_join(g.user, m):
         return err("Meeting not found.", 404)
     if not rtc_configured():
         return err("The meeting server isn't set up yet. Ask your admin to add LiveKit settings.", 503)

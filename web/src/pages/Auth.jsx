@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { get, post } from '../api'
 import { useApp } from '../store'
@@ -38,6 +39,7 @@ export function Login() {
   const { login } = useApp()
   const nav = useNavigate()
   const [f, setF] = useState({ email: '', password: '' })
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const submit = async (e) => {
@@ -48,7 +50,15 @@ export function Login() {
     <AuthCard title="Sign in" sub="Welcome back. Sign in with your work email.">
       <form onSubmit={submit} className="stack">
         <Field label="Email"><input type="email" autoFocus required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="you@company.com" /></Field>
-        <Field label="Password"><input type="password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+        <Field label="Password">
+          <span className="password-field">
+            <input type={showPassword ? 'text' : 'password'} required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+            <button type="button" className="password-visibility" aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>
+              {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
+          </span>
+        </Field>
         {error && <div className="form-error">{error}</div>}
         <button className="btn primary lg block" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>

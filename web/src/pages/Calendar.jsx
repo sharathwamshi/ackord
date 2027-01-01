@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, Plus, Video, Copy, Download, CalendarDays, X, Check, HelpCircle } from 'lucide-react'
 import { get, patch, post, fileUrl, getToken, API_BASE } from '../api'
 import { useApp } from '../store'
@@ -45,7 +45,7 @@ export function ScheduleModal({ onClose, onDone, channel, initialStart, initialA
           <Field label="Ends"><input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} /></Field>
         </div>
         {channel && <div className="info-box">This meeting will be posted in <b>{channel.team.name} › {channel.name}</b>. Everyone in the channel can join.</div>}
-        <Field label="Invite people"><PeoplePicker selected={sel} onChange={setSel} exclude={[user.id]} placeholder="Add people from your organisation" /></Field>
+        <Field label="Invite people"><PeoplePicker selected={sel} onChange={setSel} exclude={[user.id]} placeholder="Add people from your organisation" showSelectAll /></Field>
         <Field label="Invite guests by email (optional)" hint="Separate with commas. Guests join from the link without an account.">
           <input value={f.emails} onChange={(e) => setF({ ...f, emails: e.target.value })} placeholder="client@company.com" />
         </Field>
@@ -58,6 +58,7 @@ export function ScheduleModal({ onClose, onDone, channel, initialStart, initialA
 export function MeetingDetails({ id, onClose, onChanged }) {
   const { user, toast } = useApp()
   const nav = useNavigate()
+  const location = useLocation()
   const [m, setM] = useState(null)
   useEffect(() => { get(`/api/meetings/${id}`).then(setM).catch((e) => { toast(e.message, 'error'); onClose() }) }, [id, toast, onClose])
   if (!m) return <Modal title="Meeting" onClose={onClose}><Spinner /></Modal>
@@ -69,7 +70,8 @@ export function MeetingDetails({ id, onClose, onChanged }) {
       footer={<>
         {organiser && <button className="btn danger-outline" onClick={cancel}>Cancel meeting</button>}
         <span className="grow" />
-        <button className="btn primary" onClick={() => nav(`/app/meet/${m.id}?video=1`)}><Video size={16} /> Join</button>
+        {!organiser && m.my_response === 'accepted' && <button className="btn" onClick={onClose}>Done</button>}
+        <button className="btn primary" onClick={() => nav(`/app/meet/${m.id}?video=1`, { state: { returnTo: location.pathname + location.search } })}><Video size={16} /> Join</button>
       </>}>
       <div className="stack">
         <div className="row gap"><CalendarDays size={18} className="muted" /><span>{timeFull(m.start_at)} – {new Date(m.end_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></div>
@@ -105,10 +107,14 @@ export function MeetingDetails({ id, onClose, onChanged }) {
 
 export default function Calendar() {
   const { on } = useApp()
+  const nav = useNavigate()
   const [params, setParams] = useSearchParams()
+  const location = useLocation()
   const [week, setWeek] = useState(() => startOfWeek(new Date()))
+  const [selectedDate, setSelectedDate] = useState(() => new Date())
   const [view, setView] = useState('week')
   const [items, setItems] = useState(null)
+  const [sideItems, setSideItems] = useState([])
   const [newOpen, setNewOpen] = useState(null)
   const detail = params.get('m')
   const gridRef = useRef(null)
@@ -118,13 +124,25 @@ export default function Calendar() {
   const mobile = window.innerWidth < 760
 
   const load = useCallback(() => {
-    const from = view === 'month' ? new Date(week.getFullYear(), week.getMonth(), 1) : new Date(week)
+    let from = new Date(week)
     const to = view === 'month'
-      ? new Date(week.getFullYear(), week.getMonth() + 1, 1)
+      ? (() => {
+        const first = new Date(week.getFullYear(), week.getMonth(), 1)
+        const gridStart = startOfWeek(first)
+        const monthDays = new Date(week.getFullYear(), week.getMonth() + 1, 0).getDate()
+        const cellCount = Math.ceil(((first.getDay() + 6) % 7 + monthDays) / 7) * 7
+        from = gridStart
+        return new Date(gridStart.getTime() + cellCount * 86400000)
+      })()
       : view === 'day'
         ? new Date(week.getFullYear(), week.getMonth(), week.getDate() + 1)
         : new Date(week.getTime() + 7 * 86400000)
-    get(`/api/meetings?from=${from.toISOString().replace('Z', '')}&to=${to.toISOString().replace('Z', '')}`).then(setItems).catch(() => setItems([]))
+    const now = new Date()
+    const sideFrom = new Date(now); sideFrom.setDate(sideFrom.getDate() - 7)
+    const sideTo = new Date(now); sideTo.setDate(sideTo.getDate() + 30)
+    const query = (start, end) => `/api/meetings?from=${start.toISOString().replace('Z', '')}&to=${end.toISOString().replace('Z', '')}`
+    get(query(from, to)).then(setItems).catch(() => setItems([]))
+    get(query(sideFrom, sideTo)).then(setSideItems).catch(() => setSideItems([]))
   }, [week, view])
   useEffect(() => { load() }, [load])
   useEffect(() => on('meetings:changed', load), [on, load])
@@ -135,117 +153,204 @@ export default function Calendar() {
     : view === 'day'
       ? week.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })
       : `${days[0].toLocaleDateString([], { day: 'numeric', month: 'short' })} – ${days[6].toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}`
-  const shift = (n) => setWeek((w) => {
-    const x = new Date(w)
-    if (view === 'month') x.setMonth(x.getMonth() + n)
+  const shift = (n) => {
+    const x = new Date(week)
+    if (view === 'month') { x.setDate(1); x.setMonth(x.getMonth() + n) }
     else x.setDate(x.getDate() + n * (view === 'day' ? 1 : 7))
-    return x
-  })
+    setWeek(x)
+    setSelectedDate(x)
+  }
   const today = new Date().toDateString()
+  const selectedItems = (items || []).filter((m) => new Date(m.start_at).toDateString() === selectedDate.toDateString())
+    .sort((a, b) => new Date(a.start_at) - new Date(b.start_at))
+  const now = new Date()
+  const weekEnd = new Date(now); weekEnd.setDate(weekEnd.getDate() + 7)
+  const upcoming = sideItems.filter((m) => new Date(m.start_at) >= now && new Date(m.start_at) <= weekEnd)
+    .sort((a, b) => new Date(a.start_at) - new Date(b.start_at)).slice(0, 4)
+  const recent = sideItems.filter((m) => new Date(m.start_at) < now).sort((a, b) => new Date(b.start_at) - new Date(a.start_at)).slice(0, 3)
+  const openDetails = (m) => {
+    const date = new Date(m.start_at)
+    setSelectedDate(date)
+    setWeek(view === 'week' ? startOfWeek(date) : date)
+    setParams({ m: m.id })
+  }
+  const quickSchedule = () => {
+    const start = new Date(selectedDate)
+    const current = new Date()
+    if (start.toDateString() === current.toDateString()) {
+      start.setHours(current.getHours(), current.getMinutes(), 0, 0)
+      start.setMinutes(Math.ceil(start.getMinutes() / 30) * 30)
+    } else start.setHours(9, 0, 0, 0)
+    setNewOpen({ start })
+  }
+  const monthStart = new Date(week.getFullYear(), week.getMonth(), 1)
+  const monthOffset = (monthStart.getDay() + 6) % 7
+  const monthCellCount = Math.ceil((monthOffset + new Date(week.getFullYear(), week.getMonth() + 1, 0).getDate()) / 7) * 7
 
   return (
     <div className="page calendar">
-      <div className="page-head">
-        <div className="row gap">
-          <h2>Calendar</h2>
-          <button className="btn sm" onClick={() => setWeek(view === 'day' ? new Date() : startOfWeek(new Date()))}>Today</button>
-          <button className="icon-btn" onClick={() => shift(-1)} aria-label={`Previous ${view}`}><ChevronLeft size={18} /></button>
-          <button className="icon-btn" onClick={() => shift(1)} aria-label={`Next ${view}`}><ChevronRight size={18} /></button>
-          <span className="muted">{title}</span>
-        </div>
-        <div className="row gap-sm">
-          <div className="calendar-view-switch" aria-label="Calendar view">
-            {[['day', 'Day'], ['week', 'Week'], ['month', 'Month']].map(([value, label]) => (
-              <button key={value} type="button" className={view === value ? 'active' : ''} onClick={() => setView(value)}>{label}</button>
-            ))}
+      <div className="calendar-layout">
+        <section className="calendar-main">
+          <div className="page-head calendar-page-head">
+            <div className="row gap">
+              <h2>Calendar</h2>
+              <button className="btn sm" onClick={() => {
+                const now = new Date()
+                setWeek(view === 'week' ? startOfWeek(now) : now)
+                setSelectedDate(now)
+              }}>Today</button>
+              <button className="icon-btn" onClick={() => shift(-1)} aria-label={`Previous ${view}`}><ChevronLeft size={18} /></button>
+              <button className="icon-btn" onClick={() => shift(1)} aria-label={`Next ${view}`}><ChevronRight size={18} /></button>
+              <span className="muted">{title}</span>
+            </div>
+            <div className="row gap-sm">
+              <div className="calendar-view-switch" aria-label="Calendar view">
+                {[['day', 'Day'], ['week', 'Week'], ['month', 'Month']].map(([value, label]) => (
+                  <button key={value} type="button" className={view === value ? 'active' : ''} onClick={() => {
+                    setView(value)
+                    setWeek(value === 'week' ? startOfWeek(selectedDate) : selectedDate)
+                  }}>{label}</button>
+                ))}
+              </div>
+              <button className="btn primary" onClick={quickSchedule}><Plus size={16} /> New meeting</button>
+            </div>
           </div>
-          <button className="btn primary" onClick={() => setNewOpen({})}><Plus size={16} /> New meeting</button>
-        </div>
-      </div>
-      {items === null ? <Spinner /> : view === 'month' ? (
-        <div className="month-calendar">
-          <div className="month-head">
-            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label) => <div key={label}>{label}</div>)}
-          </div>
-          <div className="month-grid">
-            {[...Array(42)].map((_, i) => {
-              const first = new Date(week.getFullYear(), week.getMonth(), 1)
-              const mondayOffset = (first.getDay() + 6) % 7
-              const d = new Date(first)
-              d.setDate(1 - mondayOffset + i)
-              const dayItems = items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString())
-              const outside = d.getMonth() !== week.getMonth()
-              return (
-                <div key={d.toISOString()} className={`month-cell ${outside ? 'outside' : ''}`}>
-                  <button
-                    type="button"
-                    className={`month-date ${d.toDateString() === today ? 'today' : ''}`}
-                    onClick={() => { setWeek(d); setView('day') }}
-                    aria-label={d.toLocaleDateString([], { dateStyle: 'full' })}
-                  >
-                    {d.getDate()}
-                  </button>
-                  <div className="month-events">
-                    {dayItems.map((m) => (
-                      <button key={m.id} className={`month-event r-${m.my_response}`} onClick={() => setParams({ m: m.id })}>
-                        <b>{m.title}</b>
-                        <small>{new Date(m.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
+          {items === null ? <Spinner /> : (
+            view === 'month' ? (
+              <div className="month-calendar">
+                <div className="month-head">
+                  {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label) => <div key={label}>{label}</div>)}
+                </div>
+                <div className="month-grid" style={{ gridTemplateRows: `repeat(${monthCellCount / 7}, minmax(0, 1fr))` }}>
+                  {[...Array(monthCellCount)].map((_, i) => {
+                    const d = new Date(monthStart)
+                    d.setDate(1 - monthOffset + i)
+                    const dayItems = items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString())
+                    const outside = d.getMonth() !== week.getMonth()
+                    const selected = d.toDateString() === selectedDate.toDateString()
+                    return (
+                      <div key={d.toISOString()} className={`month-cell ${outside ? 'outside' : ''} ${selected ? 'selected' : ''}`}>
+                        <button type="button" className={`month-date ${d.toDateString() === today ? 'today' : ''}`}
+                          onClick={() => { setWeek(d); setSelectedDate(d) }}
+                          aria-label={d.toLocaleDateString([], { dateStyle: 'full' })}>
+                          {d.getDate()}
+                        </button>
+                        <div className="month-events">
+                          {dayItems.slice(0, 3).map((m) => (
+                            <button key={m.id} className={`month-event r-${m.my_response}`} onClick={() => openDetails(m)}>
+                              <b>{m.title}</b>
+                              <small>{new Date(m.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
+                            </button>
+                          ))}
+                          {dayItems.length > 3 && <small className="month-more">+{dayItems.length - 3} more</small>}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : mobile ? (
+              <div className="agenda">
+                {days.map((d) => {
+                  const list = items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString())
+                  return (
+                    <div key={d.toISOString()} className={`agenda-day ${d.toDateString() === selectedDate.toDateString() ? 'selected' : ''}`}>
+                      <button className={d.toDateString() === today ? 'brand-text' : ''} onClick={() => setSelectedDate(d)}>
+                        {d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' })}
+                      </button>
+                      {list.length === 0 ? <small className="muted">No meetings</small> : list.map((m) => (
+                        <button key={m.id} className={`agenda-item r-${m.my_response}`} onClick={() => openDetails(m)}>
+                          <b>{m.title}</b><small>{new Date(m.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="week">
+                <div className="week-scroll" ref={gridRef}>
+                  <div className="week-head">
+                    <div className="gutter" />
+                    {days.map((d) => (
+                      <button key={d.toISOString()} className={`day-head ${d.toDateString() === today ? 'today' : ''} ${d.toDateString() === selectedDate.toDateString() ? 'selected' : ''}`}
+                        onClick={() => setSelectedDate(d)}>
+                        <b>{d.getDate()}</b><span>{d.toLocaleDateString([], { weekday: 'short' })}</span>
                       </button>
                     ))}
                   </div>
+                  <div className="week-grid">
+                    <div className="gutter">{[...Array(24)].map((_, h) => <div key={h} className="hour-label" style={{ height: HOUR }}>{h === 0 ? '' : new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' })}</div>)}</div>
+                    {days.map((d) => (
+                      <div key={d.toISOString()} className={`day-col ${d.toDateString() === selectedDate.toDateString() ? 'selected' : ''}`} style={{ height: HOUR * 24 }}
+                        onClick={() => setSelectedDate(d)}
+                        onDoubleClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); const h = Math.floor((e.clientY - r.top) / HOUR * 2) / 2; const s = new Date(d); s.setHours(Math.floor(h), (h % 1) * 60); setNewOpen({ start: s }) }}>
+                        {[...Array(24)].map((_, h) => <div key={h} className="hour-line" style={{ top: h * HOUR }} />)}
+                        {items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString()).map((m) => {
+                          const s = new Date(m.start_at), e = new Date(m.end_at)
+                          const top = (s.getHours() + s.getMinutes() / 60) * HOUR
+                          const h = Math.max(22, ((e - s) / 3600000) * HOUR - 2)
+                          return (
+                            <button key={m.id} className={`event r-${m.my_response}`} style={{ top, height: h }} onClick={(event) => { event.stopPropagation(); openDetails(m) }}>
+                              <b>{m.title}</b><small>{s.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
+                            </button>
+                          )
+                        })}
+                        {d.toDateString() === today && <div className="now-line" style={{ top: (new Date().getHours() + new Date().getMinutes() / 60) * HOUR }} />}
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              )
-            })}
-          </div>
-        </div>
-      ) : mobile ? (
-        <div className="agenda">
-          {days.map((d) => {
-            const list = items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString())
-            return (
-              <div key={d} className="agenda-day">
-                <h4 className={d.toDateString() === today ? 'brand-text' : ''}>{d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' })}</h4>
-                {list.length === 0 ? <small className="muted">No meetings</small> : list.map((m) => (
-                  <button key={m.id} className="agenda-item" onClick={() => setParams({ m: m.id })}>
-                    <b>{m.title}</b><small>{new Date(m.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
-                  </button>
-                ))}
               </div>
             )
-          })}
-        </div>
-      ) : (
-        <div className="week">
-          <div className="week-head">
-            <div className="gutter" />
-            {days.map((d) => (
-              <div key={d} className={`day-head ${d.toDateString() === today ? 'today' : ''}`}>
-                <b>{d.getDate()}</b><span>{d.toLocaleDateString([], { weekday: 'short' })}</span>
+          )}
+        </section>
+        <aside className="calendar-sidebar">
+            <header className="calendar-sidebar-head">
+              <div className="row between">
+                <h3>{selectedDate.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}</h3>
+                {selectedDate.toDateString() === today && <span className="calendar-today-tag">Today</span>}
               </div>
-            ))}
-          </div>
-          <div className="week-grid" ref={gridRef}>
-            <div className="gutter">{[...Array(24)].map((_, h) => <div key={h} className="hour-label" style={{ height: HOUR }}>{h === 0 ? '' : new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' })}</div>)}</div>
-            {days.map((d) => (
-              <div key={d} className="day-col" style={{ height: HOUR * 24 }}
-                onDoubleClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); const h = Math.floor((e.clientY - r.top) / HOUR * 2) / 2; const s = new Date(d); s.setHours(Math.floor(h), (h % 1) * 60); setNewOpen({ start: s }) }}>
-                {[...Array(24)].map((_, h) => <div key={h} className="hour-line" style={{ top: h * HOUR }} />)}
-                {items.filter((m) => new Date(m.start_at).toDateString() === d.toDateString()).map((m) => {
-                  const s = new Date(m.start_at), e = new Date(m.end_at)
-                  const top = (s.getHours() + s.getMinutes() / 60) * HOUR
-                  const h = Math.max(22, ((e - s) / 3600000) * HOUR - 2)
-                  return (
-                    <button key={m.id} className={`event r-${m.my_response}`} style={{ top, height: h }} onClick={() => setParams({ m: m.id })}>
-                      <b>{m.title}</b><small>{s.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
-                    </button>
-                  )
-                })}
-                {d.toDateString() === today && <div className="now-line" style={{ top: (new Date().getHours() + new Date().getMinutes() / 60) * HOUR }} />}
+              <small className="muted">{selectedItems.length} {selectedItems.length === 1 ? 'meeting' : 'meetings'} scheduled</small>
+            </header>
+            <div className="calendar-sidebar-scroll">
+              <div className="selected-meetings">
+                {selectedItems.length === 0 ? <p className="muted">No meetings scheduled for this date.</p> : selectedItems.map((m) => (
+                  <article key={m.id} className={`calendar-meeting-card r-${m.my_response}`}>
+                    <b>{m.title}</b>
+                    <small>{new Date(m.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} – {new Date(m.end_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
+                    <div className="calendar-attendees">
+                      {(m.attendees || []).slice(0, 4).map((person, i) => <Avatar key={person.id || person.email || i} user={person} size={26} />)}
+                      {m.attendees?.length > 4 && <span>+{m.attendees.length - 4}</span>}
+                    </div>
+                    <div className="calendar-meeting-actions">
+                      <button className="btn primary sm" onClick={() => nav(`/app/meet/${m.id}?video=1`, { state: { returnTo: location.pathname + location.search } })}><Video size={14} /> Join Meeting</button>
+                      <button className="btn sm" onClick={() => openDetails(m)}>Details</button>
+                    </div>
+                  </article>
+                ))}
               </div>
-            ))}
-          </div>
-        </div>
-      )}
+              <section className="calendar-side-section">
+                <h4>Upcoming This Week</h4>
+                {upcoming.length ? upcoming.map((m) => (
+                  <button key={m.id} className="calendar-side-event" onClick={() => openDetails(m)}>
+                    <span className="calendar-event-dot" />
+                    <span><b>{m.title}</b><small>{new Date(m.start_at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · {new Date(m.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small></span>
+                  </button>
+                )) : <small className="muted">No upcoming meetings.</small>}
+              </section>
+              <section className="calendar-side-section">
+                <h4>Recent Events</h4>
+                {recent.length ? recent.map((m) => (
+                  <button key={m.id} className="calendar-side-event" onClick={() => openDetails(m)}>
+                    <span className="calendar-event-dot past" />
+                    <span><b>{m.title}</b><small>{new Date(m.start_at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · {new Date(m.start_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small></span>
+                  </button>
+                )) : <small className="muted">No recent events.</small>}
+              </section>
+            </div>
+        </aside>
+      </div>
       {newOpen && <ScheduleModal initialStart={newOpen.start} onClose={() => setNewOpen(null)} onDone={() => { setNewOpen(null); load() }} />}
       {detail && <MeetingDetails id={detail} onClose={() => setParams({})} onChanged={load} />}
     </div>
