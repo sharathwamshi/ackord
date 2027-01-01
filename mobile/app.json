@@ -24,7 +24,8 @@
           "NSAllowsLocalNetworking": true
         },
         "NSLocalNetworkUsageDescription": "Ackord connects to your company's Ackord server on the local network."
-      }
+      },
+      "bitcode": false
     },
     "android": {
       "package": "com.acknowledgerfirst.ackord",
@@ -33,14 +34,19 @@
         "backgroundColor": "#0F172A"
       },
       "permissions": [
-        "CAMERA",
-        "RECORD_AUDIO",
-        "MODIFY_AUDIO_SETTINGS",
-        "BLUETOOTH_CONNECT",
-        "POST_NOTIFICATIONS",
-        "READ_MEDIA_IMAGES",
-        "WAKE_LOCK",
-        "FOREGROUND_SERVICE"
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.WAKE_LOCK",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.INTERNET",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.BLUETOOTH",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
       ]
     },
     "plugins": [
@@ -74,13 +80,24 @@
             "usesCleartextTraffic": true
           }
         }
-      ]
+      ],
+      [
+        "@livekit/react-native-expo-plugin",
+        {
+          "android": {
+            "audioType": "communication",
+            "enableScreenShareService": true
+          }
+        }
+      ],
+      "@config-plugins/react-native-webrtc"
     ],
     "extra": {
       "defaultServer": "https://ackord.acknowledgerfirst.com",
       "eas": {
-        "projectId": ""
+        "projectId": "593e1002-ecab-44ab-b64d-ad651fc3daad"
       }
-    }
+    },
+    "owner": "3nidd"
   }
 }

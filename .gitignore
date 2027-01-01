@@ -12,3 +12,5 @@ mobile/.expo/
 mobile/android/
 mobile/ios/
 __pycache__/
+
+venv/
